@@ -156,3 +156,13 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notifications_target ON notifications(target_role, user_id, is_read, id DESC);
+
+-- 11. Firebase Cloud Messaging (FCM) Device Tokens
+CREATE TABLE IF NOT EXISTS fcm_tokens (
+  token TEXT PRIMARY KEY,
+  role TEXT NOT NULL, -- 'user' or 'admin'
+  user_id INTEGER DEFAULT NULL,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_fcm_role_user ON fcm_tokens(role, user_id);

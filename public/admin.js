@@ -633,3 +633,21 @@ async function pollAdminNotifications() {
 }
 
 setInterval(pollAdminNotifications, 3000);
+
+let adminFcmRegistered = false;
+async function registerAdminFcmDevice() {
+  if (adminFcmRegistered || !adminToken) return;
+  try {
+    if (window.AndroidBridge && typeof window.AndroidBridge.getFcmToken === 'function') {
+      const fcmToken = window.AndroidBridge.getFcmToken();
+      if (fcmToken) {
+        await api('/api/admin/fcm/register', {
+          method: 'POST',
+          body: JSON.stringify({ token: fcmToken })
+        });
+        adminFcmRegistered = true;
+      }
+    }
+  } catch (_) {}
+}
+setInterval(registerAdminFcmDevice, 4000);

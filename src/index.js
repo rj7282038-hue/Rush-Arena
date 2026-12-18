@@ -77,12 +77,95 @@ async function verifyAdmin(request, env) {
   return token === expected;
 }
 
+let activeEnv = null;
+
+function b64url(input) {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : new Uint8Array(input);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function getFirebaseAccessToken(sa) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = b64url(JSON.stringify({
+    iss: sa.client_email,
+    scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: now,
+    exp: now + 3600
+  }));
+  const pemBody = sa.private_key.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s+/g, '');
+  const keyBuf = Uint8Array.from(atob(pemBody), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey(
+    'pkcs8',
+    keyBuf,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(`${header}.${claim}`));
+  const jwt = `${header}.${claim}.${b64url(sig)}`;
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(jwt)}`
+  });
+  const data = await res.json();
+  return data.access_token || '';
+}
+
+async function sendFcmPush(db, role, userIds, title, body) {
+  try {
+    if (!activeEnv || !activeEnv.FIREBASE_SERVICE_ACCOUNT_JSON) return;
+    const sa = JSON.parse(activeEnv.FIREBASE_SERVICE_ACCOUNT_JSON);
+    if (!sa.client_email || !sa.private_key || !sa.project_id) return;
+
+    let tokens = [];
+    if (role === 'admin') {
+      const { results } = await db.prepare("SELECT token FROM fcm_tokens WHERE role = 'admin'").all();
+      tokens = (results || []).map((r) => r.token);
+    } else if (Array.isArray(userIds) && userIds.length > 0) {
+      const placeholders = userIds.map((_, i) => `?${i + 1}`).join(',');
+      const { results } = await db
+        .prepare(`SELECT token FROM fcm_tokens WHERE role = 'user' AND user_id IN (${placeholders})`)
+        .bind(...userIds)
+        .all();
+      tokens = (results || []).map((r) => r.token);
+    }
+    if (!tokens.length) return;
+
+    const accessToken = await getFirebaseAccessToken(sa);
+    if (!accessToken) return;
+
+    const endpoint = `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`;
+    await Promise.all(
+      tokens.map((t) =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: {
+              token: t,
+              notification: { title: String(title), body: String(body) },
+              data: { title: String(title), body: String(body) },
+              android: { priority: 'high', notification: { channel_id: 'rush_arena_alerts_v2', sound: 'default' } }
+            }
+          })
+        }).catch(() => {})
+      )
+    );
+  } catch (_) {}
+}
+
 async function pushNotification(db, targetRole, userId, title, message) {
   try {
     await db
       .prepare('INSERT INTO notifications (target_role, user_id, title, message) VALUES (?1, ?2, ?3, ?4)')
       .bind(targetRole, userId ?? null, String(title), String(message))
       .run();
+    await sendFcmPush(db, targetRole, userId ? [userId] : [], title, message);
   } catch (_) {}
 }
 
@@ -92,11 +175,12 @@ async function notifyMatchStarted(db, tournamentId, title) {
       .prepare("SELECT DISTINCT user_id FROM registrations WHERE tournament_id = ?1 AND user_id IS NOT NULL AND payment_status != 'rejected'")
       .bind(tournamentId)
       .all();
+    const userIds = (results || []).map((r) => r.user_id);
+    const msg = `${title} abhi LIVE ho gaya hai! Room ID & Password check karein.`;
     const stmt = db.prepare('INSERT INTO notifications (target_role, user_id, title, message) VALUES (?1, ?2, ?3, ?4)');
-    const batch = (results || []).map((r) =>
-      stmt.bind('user', r.user_id, '🔴 Match Started!', `${title} abhi LIVE ho gaya hai! Room ID & Password check karein.`)
-    );
+    const batch = userIds.map((uid) => stmt.bind('user', uid, '🔴 Match Started!', msg));
     if (batch.length > 0) await db.batch(batch);
+    if (userIds.length > 0) await sendFcmPush(db, 'user', userIds, '🔴 Match Started!', msg);
   } catch (_) {}
 }
 
@@ -128,6 +212,7 @@ async function autoStartDueTournaments(db) {
 
 export default {
   async fetch(request, env) {
+    activeEnv = env;
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -373,6 +458,23 @@ export default {
           .bind(user.id)
           .all();
         return json({ notifications: results || [] });
+      }
+
+      if (method === 'POST' && path === '/api/fcm/register') {
+        const user = await getAuthUser(request, db);
+        if (!user) return json({ error: 'Login required' }, 401);
+        const b = await readBody(request);
+        const fcmToken = String(b.token || '').trim();
+        if (!fcmToken) return json({ error: 'Token required' }, 400);
+        await db
+          .prepare(`
+            INSERT INTO fcm_tokens (token, role, user_id, updated_at)
+            VALUES (?1, 'user', ?2, CURRENT_TIMESTAMP)
+            ON CONFLICT(token) DO UPDATE SET role = 'user', user_id = excluded.user_id, updated_at = CURRENT_TIMESTAMP
+          `)
+          .bind(fcmToken, user.id)
+          .run();
+        return json({ ok: true });
       }
 
       if (method === 'POST' && path === '/api/notifications/read') {
@@ -925,6 +1027,21 @@ export default {
             .prepare("SELECT id, title, message, is_read, created_at FROM notifications WHERE target_role = 'admin' ORDER BY id DESC LIMIT 25")
             .all();
           return json({ notifications: results || [] });
+        }
+
+        if (method === 'POST' && path === '/api/admin/fcm/register') {
+          const b = await readBody(request);
+          const fcmToken = String(b.token || '').trim();
+          if (!fcmToken) return json({ error: 'Token required' }, 400);
+          await db
+            .prepare(`
+              INSERT INTO fcm_tokens (token, role, user_id, updated_at)
+              VALUES (?1, 'admin', NULL, CURRENT_TIMESTAMP)
+              ON CONFLICT(token) DO UPDATE SET role = 'admin', user_id = NULL, updated_at = CURRENT_TIMESTAMP
+            `)
+            .bind(fcmToken)
+            .run();
+          return json({ ok: true });
         }
 
         if (method === 'POST' && path === '/api/admin/notifications/read') {

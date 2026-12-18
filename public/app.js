@@ -1071,3 +1071,22 @@ async function pollUserNotifications() {
 }
 
 setInterval(pollUserNotifications, 3000);
+
+let fcmRegistered = false;
+async function registerFcmDevice() {
+  if (fcmRegistered || !state.userToken || !state.user) return;
+  try {
+    if (window.AndroidBridge && typeof window.AndroidBridge.getFcmToken === 'function') {
+      const fcmToken = window.AndroidBridge.getFcmToken();
+      if (fcmToken) {
+        await fetch(apiUrl('/api/fcm/register'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-User-Token': state.userToken },
+          body: JSON.stringify({ token: fcmToken })
+        });
+        fcmRegistered = true;
+      }
+    }
+  } catch (_) {}
+}
+setInterval(registerFcmDevice, 4000);
