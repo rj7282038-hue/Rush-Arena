@@ -77,6 +77,53 @@ async function verifyAdmin(request, env) {
   return token === expected;
 }
 
+async function pushNotification(db, targetRole, userId, title, message) {
+  try {
+    await db
+      .prepare('INSERT INTO notifications (target_role, user_id, title, message) VALUES (?1, ?2, ?3, ?4)')
+      .bind(targetRole, userId ?? null, String(title), String(message))
+      .run();
+  } catch (_) {}
+}
+
+async function notifyMatchStarted(db, tournamentId, title) {
+  try {
+    const { results } = await db
+      .prepare("SELECT DISTINCT user_id FROM registrations WHERE tournament_id = ?1 AND user_id IS NOT NULL AND payment_status != 'rejected'")
+      .bind(tournamentId)
+      .all();
+    const stmt = db.prepare('INSERT INTO notifications (target_role, user_id, title, message) VALUES (?1, ?2, ?3, ?4)');
+    const batch = (results || []).map((r) =>
+      stmt.bind('user', r.user_id, '🔴 Match Started!', `${title} abhi LIVE ho gaya hai! Room ID & Password check karein.`)
+    );
+    if (batch.length > 0) await db.batch(batch);
+  } catch (_) {}
+}
+
+async function autoStartDueTournaments(db) {
+  const { results: due } = await db
+    .prepare("SELECT id, title, match_time FROM tournaments WHERE status IN ('open', 'full')")
+    .all();
+  const now = Date.now();
+  const toStart = [];
+  for (const t of due || []) {
+    const raw = String(t.match_time || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) {
+      const ts = new Date(`${raw}:00+05:30`).getTime();
+      if (!isNaN(ts) && now >= ts) {
+        toStart.push(t);
+      }
+    }
+  }
+  if (toStart.length > 0) {
+    const stmt = db.prepare("UPDATE tournaments SET status = 'live' WHERE id = ?1 AND status IN ('open', 'full')");
+    await db.batch(toStart.map((t) => stmt.bind(t.id)));
+    for (const t of toStart) {
+      await notifyMatchStarted(db, t.id, t.title);
+    }
+  }
+}
+
 // ==================== MAIN WORKER HANDLER ====================
 
 export default {
@@ -268,6 +315,8 @@ export default {
           .bind(user.id, amount, screenshotUrl, utrNumber, note)
           .run();
 
+        await pushNotification(db, 'admin', null, '💰 New Deposit Request', `@${user.username} (${user.full_name}) ne ₹${amount} add karne ki request bheji hai!`);
+
         return json({
           ok: true,
           id: res.meta?.last_row_id,
@@ -284,8 +333,8 @@ export default {
         const upiId = String(b.upi_id || '').trim();
         const note = String(b.note || '').trim();
 
-        if (!Number.isFinite(amount) || amount < 5) {
-          return json({ error: 'Minimum withdrawal ₹5 hai!' }, 400);
+        if (!Number.isFinite(amount) || amount < 20) {
+          return json({ error: 'Minimum withdrawal ₹20 hai!' }, 400);
         }
         if (!upiId) {
           return json({ error: 'Apna UPI ID ya PhonePe/GPay number daalein.' }, 400);
@@ -307,11 +356,33 @@ export default {
           .bind(user.id, amount, upiId, note)
           .run();
 
+        await pushNotification(db, 'admin', null, '💸 New Withdrawal Request', `@${user.username} ne ₹${amount} withdraw (${upiId}) ki request bheji hai!`);
+
         return json({
           ok: true,
           id: res.meta?.last_row_id,
           message: `₹${amount} ki withdrawal request Admin ko bhej di gayi hai!`
         }, 201);
+      }
+
+      if (method === 'GET' && path === '/api/notifications') {
+        const user = await getAuthUser(request, db);
+        if (!user) return json({ error: 'Login required' }, 401);
+        const { results } = await db
+          .prepare("SELECT id, title, message, is_read, created_at FROM notifications WHERE target_role = 'user' AND user_id = ?1 ORDER BY id DESC LIMIT 20")
+          .bind(user.id)
+          .all();
+        return json({ notifications: results || [] });
+      }
+
+      if (method === 'POST' && path === '/api/notifications/read') {
+        const user = await getAuthUser(request, db);
+        if (!user) return json({ error: 'Login required' }, 401);
+        await db
+          .prepare("UPDATE notifications SET is_read = 1 WHERE target_role = 'user' AND user_id = ?1 AND is_read = 0")
+          .bind(user.id)
+          .run();
+        return json({ ok: true });
       }
 
       // ==================== GLOBAL & TOURNAMENT CHAT ====================
@@ -358,6 +429,7 @@ export default {
             tournaments: []
           });
         }
+        await autoStartDueTournaments(db);
         const { results: modes } = await db
           .prepare('SELECT id, slug, name, description, badge, default_slots, is_active, sort_order FROM game_modes WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')
           .all();
@@ -377,12 +449,23 @@ export default {
           `)
           .all();
 
+        const { results: allWinners } = await db
+          .prepare('SELECT tournament_id, slot_number, in_game_name, player_name, winner_rank, prize_won FROM registrations WHERE winner_rank IN (1, 2, 3) ORDER BY winner_rank ASC')
+          .all();
+
+        const winnersByT = new Map();
+        for (const w of allWinners || []) {
+          if (!winnersByT.has(w.tournament_id)) winnersByT.set(w.tournament_id, []);
+          winnersByT.get(w.tournament_id).push(w);
+        }
+
         const tournaments = (rawTournaments || []).map((t) => ({
           ...t,
           room_id: t.room_visible === 2 ? t.room_id : '',
           room_password: t.room_visible === 2 ? t.room_password : '',
           effective_qr_url: t.custom_qr_url || settings.payment_qr_url || '',
-          effective_upi_id: t.custom_upi_id || settings.upi_id || ''
+          effective_upi_id: t.custom_upi_id || settings.upi_id || '',
+          winners: winnersByT.get(t.id) || []
         }));
 
         return json({ settings, modes: modes || [], tournaments });
@@ -392,6 +475,7 @@ export default {
       if (method === 'GET' && (match = path.match(/^\/api\/tournaments\/(\d+)$/))) {
         const user = await getAuthUser(request, db);
         if (!user) return json({ error: 'Login required' }, 401);
+        await autoStartDueTournaments(db);
         const id = Number(match[1]);
         const settings = await getSettingsMap(db, false);
 
@@ -442,12 +526,24 @@ export default {
           prize_won: r.prize_won
         }));
 
-        return json({ tournament: safeTournament, registrations: safeRegistrations });
+        const winners = (registrations || [])
+          .filter((r) => r.winner_rank === 1 || r.winner_rank === 2 || r.winner_rank === 3)
+          .sort((a, b) => a.winner_rank - b.winner_rank)
+          .map((r) => ({
+            slot_number: r.slot_number,
+            in_game_name: r.in_game_name,
+            player_name: r.player_name,
+            winner_rank: r.winner_rank,
+            prize_won: r.prize_won
+          }));
+
+        return json({ tournament: safeTournament, registrations: safeRegistrations, winners });
       }
 
       if (method === 'POST' && (match = path.match(/^\/api\/tournaments\/(\d+)\/room-access$/))) {
         const user = await getAuthUser(request, db);
         if (!user) return json({ error: 'Login required' }, 401);
+        await autoStartDueTournaments(db);
         const id = Number(match[1]);
         const body = await readBody(request);
         const gameUid = String(body.game_uid || '').trim();
@@ -490,6 +586,7 @@ export default {
       }
 
       if (method === 'POST' && (match = path.match(/^\/api\/tournaments\/(\d+)\/register$/))) {
+        await autoStartDueTournaments(db);
         const id = Number(match[1]);
         const body = await readBody(request);
         const authUser = await getAuthUser(request, db);
@@ -724,7 +821,8 @@ export default {
         }
 
         if (method === 'PUT' && (match = path.match(/^\/api\/admin\/deposits\/(\d+)$/))) {
-          const id = Number(match[1]);
+          await autoStartDueTournaments(db);
+        const id = Number(match[1]);
           const b = await readBody(request);
           const action = b.action;
           const adminNote = String(b.admin_note || '').trim();
@@ -738,12 +836,14 @@ export default {
               db.prepare("UPDATE deposit_requests SET status = 'approved', admin_note = ?1, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?2").bind(adminNote, id),
               db.prepare('UPDATE users SET wallet_balance = wallet_balance + ?1 WHERE id = ?2').bind(dep.amount, dep.user_id)
             ]);
+            await pushNotification(db, 'user', dep.user_id, '✅ Money Added!', `Admin ne aapke wallet me ₹${dep.amount} add kar diye hain!`);
             return json({ ok: true, message: `₹${dep.amount} user ke wallet me add kar diye gaye!` });
           } else if (action === 'reject') {
             await db
               .prepare("UPDATE deposit_requests SET status = 'rejected', admin_note = ?1, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?2")
               .bind(adminNote, id)
               .run();
+            await pushNotification(db, 'user', dep.user_id, '❌ Deposit Rejected', `Aapki ₹${dep.amount} ki deposit request reject ho gayi hai.`);
             return json({ ok: true, message: 'Deposit request rejected.' });
           }
           return json({ error: 'Invalid action' }, 400);
@@ -762,7 +862,8 @@ export default {
         }
 
         if (method === 'PUT' && (match = path.match(/^\/api\/admin\/withdrawals\/(\d+)$/))) {
-          const id = Number(match[1]);
+          await autoStartDueTournaments(db);
+        const id = Number(match[1]);
           const b = await readBody(request);
           const action = b.action;
           const adminNote = String(b.admin_note || '').trim();
@@ -776,19 +877,22 @@ export default {
               .prepare("UPDATE withdrawal_requests SET status = 'approved', admin_note = ?1, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?2")
               .bind(adminNote, id)
               .run();
+            await pushNotification(db, 'user', wd.user_id, '✅ Withdrawal Paid!', `Aapke ₹${wd.amount} aapke UPI (${wd.upi_id}) par bhej diye gaye hain!`);
             return json({ ok: true, message: `₹${wd.amount} withdrawal marked as Paid!` });
           } else if (action === 'reject') {
             await db.batch([
               db.prepare("UPDATE withdrawal_requests SET status = 'rejected', admin_note = ?1, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?2").bind(adminNote, id),
               db.prepare('UPDATE users SET wallet_balance = wallet_balance + ?1 WHERE id = ?2').bind(wd.amount, wd.user_id)
             ]);
+            await pushNotification(db, 'user', wd.user_id, '❌ Withdrawal Rejected', `Aapki ₹${wd.amount} withdrawal request reject hui aur paise wallet me refund kar diye gaye.`);
             return json({ ok: true, message: `Withdrawal rejected & ₹${wd.amount} refunded to user wallet.` });
           }
           return json({ error: 'Invalid action' }, 400);
         }
 
         if (method === 'POST' && (match = path.match(/^\/api\/admin\/registrations\/(\d+)\/credit-prize$/))) {
-          const id = Number(match[1]);
+          await autoStartDueTournaments(db);
+        const id = Number(match[1]);
           const b = await readBody(request);
           const rank = b.winner_rank ? Number(b.winner_rank) : null;
           const prize = Number(b.prize_won || 0);
@@ -806,11 +910,26 @@ export default {
             batch.push(db.prepare('UPDATE users SET wallet_balance = MAX(0, wallet_balance + ?1) WHERE id = ?2').bind(diff, reg.user_id));
           }
           await db.batch(batch);
+          if (reg.user_id && prize > 0) {
+            await pushNotification(db, 'user', reg.user_id, '🏆 Prize Won!', `Badhai ho! Aapne #${rank} rank jeet kar ₹${prize} hasil kiye aur wallet me add ho gaye!`);
+          }
           return json({
             ok: true,
             credited_to_wallet: Boolean(reg.user_id && diff !== 0),
             message: reg.user_id ? `Prize ₹${prize} updated & credited to user wallet!` : `Prize ₹${prize} updated (Guest player - no user account linked).`
           });
+        }
+
+        if (method === 'GET' && path === '/api/admin/notifications') {
+          const { results } = await db
+            .prepare("SELECT id, title, message, is_read, created_at FROM notifications WHERE target_role = 'admin' ORDER BY id DESC LIMIT 25")
+            .all();
+          return json({ notifications: results || [] });
+        }
+
+        if (method === 'POST' && path === '/api/admin/notifications/read') {
+          await db.prepare("UPDATE notifications SET is_read = 1 WHERE target_role = 'admin' AND is_read = 0").run();
+          return json({ ok: true });
         }
 
         if (method === 'GET' && path === '/api/admin/users') {
@@ -821,7 +940,8 @@ export default {
         }
 
         if (method === 'PUT' && (match = path.match(/^\/api\/admin\/users\/(\d+)\/wallet$/))) {
-          const id = Number(match[1]);
+          await autoStartDueTournaments(db);
+        const id = Number(match[1]);
           const b = await readBody(request);
           const balance = Number(b.wallet_balance);
           if (!Number.isFinite(balance) || balance < 0) {
@@ -863,7 +983,8 @@ export default {
         }
 
         if (method === 'PUT' && (match = path.match(/^\/api\/admin\/modes\/(\d+)$/))) {
-          const id = Number(match[1]);
+          await autoStartDueTournaments(db);
+        const id = Number(match[1]);
           const b = await readBody(request);
           await db
             .prepare('UPDATE game_modes SET name = ?1, description = ?2, badge = ?3, default_slots = ?4, is_active = ?5, sort_order = ?6 WHERE id = ?7')
@@ -873,7 +994,8 @@ export default {
         }
 
         if (method === 'DELETE' && (match = path.match(/^\/api\/admin\/modes\/(\d+)$/))) {
-          const id = Number(match[1]);
+          await autoStartDueTournaments(db);
+        const id = Number(match[1]);
           await db.prepare('DELETE FROM game_modes WHERE id = ?1').bind(id).run();
           return json({ ok: true });
         }
@@ -906,6 +1028,7 @@ export default {
         if (method === 'PUT' && (match = path.match(/^\/api\/admin\/tournaments\/(\d+)$/))) {
           const id = Number(match[1]);
           const b = await readBody(request);
+          const prev = await db.prepare('SELECT status FROM tournaments WHERE id = ?1').bind(id).first();
           await db
             .prepare(`
               UPDATE tournaments SET
@@ -925,17 +1048,22 @@ export default {
               String(b.custom_qr_url || ''), String(b.custom_upi_id || ''), String(b.rules || ''), b.is_featured ? 1 : 0, id
             )
             .run();
+          if (prev && prev.status !== 'live' && b.status === 'live') {
+            await notifyMatchStarted(db, id, String(b.title));
+          }
           return json({ ok: true });
         }
 
         if (method === 'DELETE' && (match = path.match(/^\/api\/admin\/tournaments\/(\d+)$/))) {
-          const id = Number(match[1]);
+          await autoStartDueTournaments(db);
+        const id = Number(match[1]);
           await db.prepare('DELETE FROM tournaments WHERE id = ?1').bind(id).run();
           return json({ ok: true });
         }
 
         if (method === 'GET' && (match = path.match(/^\/api\/admin\/tournaments\/(\d+)\/registrations$/))) {
-          const id = Number(match[1]);
+          await autoStartDueTournaments(db);
+        const id = Number(match[1]);
           const { results } = await db
             .prepare('SELECT * FROM registrations WHERE tournament_id = ?1 ORDER BY slot_number ASC, id DESC')
             .bind(id)
@@ -944,7 +1072,8 @@ export default {
         }
 
         if (method === 'PUT' && (match = path.match(/^\/api\/admin\/registrations\/(\d+)$/))) {
-          const id = Number(match[1]);
+          await autoStartDueTournaments(db);
+        const id = Number(match[1]);
           const b = await readBody(request);
           const existing = await db.prepare('SELECT * FROM registrations WHERE id = ?1').bind(id).first();
           if (!existing) return json({ error: 'Registration not found' }, 404);
@@ -962,7 +1091,8 @@ export default {
         }
 
         if (method === 'DELETE' && (match = path.match(/^\/api\/admin\/registrations\/(\d+)$/))) {
-          const id = Number(match[1]);
+          await autoStartDueTournaments(db);
+        const id = Number(match[1]);
           await db.prepare('DELETE FROM registrations WHERE id = ?1').bind(id).run();
           return json({ ok: true });
         }

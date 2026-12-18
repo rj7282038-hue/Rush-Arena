@@ -328,7 +328,7 @@
   <div id="withdraw-modal" class="modal-backdrop">
     <div class="modal-box" style="max-width:460px;">
       <div class="modal-header">
-        <h3>💸 Withdraw Money (Min ₹5)</h3>
+        <h3>💸 Withdraw Money (Min ₹20)</h3>
         <button class="btn btn-secondary btn-sm" onclick="closeWithdrawModal()">✕</button>
       </div>
       <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:12px;">
@@ -336,8 +336,8 @@
       </p>
       <form id="withdraw-form">
         <div class="form-group">
-          <label>Withdraw Amount (₹) *</label>
-          <input id="wd-amount" type="number" min="5" step="1" class="form-control" placeholder="e.g. 15" required />
+          <label>Withdraw Amount (₹) — Min ₹20 *</label>
+          <input id="wd-amount" type="number" min="20" step="1" class="form-control" placeholder="e.g. 20" required />
         </div>
         <div class="form-group">
           <label>Your UPI ID / PhonePe / GPay Number *</label>
@@ -353,6 +353,7 @@
     </div>
   </div>
 
+  <div id="toast-container" style="position:fixed; top:16px; right:16px; z-index:999; display:flex; flex-direction:column; gap:8px; max-width:340px;"></div>
   <script src="/config.js"></script>
   <script src="/app.js"></script>
 </body>

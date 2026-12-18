@@ -543,3 +543,44 @@ async function handleWithdrawal(id, action) {
   });
   await showDashboard();
 }
+
+// ==================== ADMIN LIVE MOBILE & IN-APP NOTIFICATIONS ====================
+
+let lastAdminNotifId = Number(localStorage.getItem('rush_last_admin_notif') || 0);
+
+function showAdminNotification(title, message) {
+  try {
+    if (window.AndroidBridge && typeof window.AndroidBridge.showNotification === 'function') {
+      window.AndroidBridge.showNotification(title, message);
+    }
+  } catch (_) {}
+
+  const box = document.getElementById('toast-container');
+  if (box) {
+    const el = document.createElement('div');
+    el.className = 'panel-box';
+    el.style.cssText = 'margin:0; border-color:var(--green); box-shadow:0 8px 24px rgba(0,0,0,0.5);';
+    el.innerHTML = `<strong style="color:var(--green); font-size:0.88rem;">${esc(title)}</strong><div style="font-size:0.8rem; margin-top:3px;">${esc(message)}</div>`;
+    box.appendChild(el);
+    setTimeout(() => el.remove(), 7000);
+  }
+}
+
+async function pollAdminNotifications() {
+  if (!adminToken) return;
+  try {
+    const data = await api('/api/admin/notifications');
+    const list = (data.notifications || []).filter((n) => n.is_read === 0 && n.id > lastAdminNotifId);
+    if (list.length > 0) {
+      for (const n of list.reverse()) {
+        showAdminNotification(n.title, n.message);
+        if (n.id > lastAdminNotifId) lastAdminNotifId = n.id;
+      }
+      localStorage.setItem('rush_last_admin_notif', String(lastAdminNotifId));
+      await api('/api/admin/notifications/read', { method: 'POST' });
+      await showDashboard();
+    }
+  } catch (_) {}
+}
+
+setInterval(pollAdminNotifications, 12000);

@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE TABLE IF NOT EXISTS withdrawal_requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,
-  amount REAL NOT NULL CHECK(amount >= 5),
+  amount REAL NOT NULL CHECK(amount >= 20),
   upi_id TEXT NOT NULL,
   note TEXT DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending', -- pending, approved, rejected
@@ -143,3 +143,16 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
 CREATE INDEX IF NOT EXISTS idx_chat_tournament ON chat_messages(tournament_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_withdrawals_user ON withdrawal_requests(user_id);
 CREATE INDEX IF NOT EXISTS idx_withdrawals_status ON withdrawal_requests(status);
+
+-- 10. Real-Time Notifications (Admin & Users)
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  target_role TEXT NOT NULL, -- 'admin' or 'user'
+  user_id INTEGER DEFAULT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_target ON notifications(target_role, user_id, is_read, id DESC);

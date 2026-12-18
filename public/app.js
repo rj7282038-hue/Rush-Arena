@@ -987,3 +987,54 @@ document.getElementById('withdraw-form').addEventListener('submit', async (e) =>
 });
 
 loadCurrentUser().then(() => loadBootstrap());
+
+// ==================== LIVE MOBILE & IN-APP NOTIFICATIONS ====================
+
+let lastUserNotifId = Number(localStorage.getItem('rush_last_user_notif') || 0);
+
+function showAppNotification(title, message) {
+  // 1. Trigger Native Android Status Bar Notification if inside Rush Arena APK
+  try {
+    if (window.AndroidBridge && typeof window.AndroidBridge.showNotification === 'function') {
+      window.AndroidBridge.showNotification(title, message);
+    }
+  } catch (_) {}
+
+  // 2. Show smooth in-app toast banner
+  const box = document.getElementById('toast-container');
+  if (box) {
+    const el = document.createElement('div');
+    el.className = 'panel-box';
+    el.style.cssText = 'margin:0; border-color:var(--accent); box-shadow:0 8px 24px rgba(0,0,0,0.5); animation:modalPop 0.2s ease;';
+    el.innerHTML = `<strong style="color:var(--gold); font-size:0.88rem;">${esc(title)}</strong><div style="font-size:0.8rem; margin-top:3px;">${esc(message)}</div>`;
+    box.appendChild(el);
+    setTimeout(() => el.remove(), 6000);
+  }
+}
+
+async function pollUserNotifications() {
+  if (!state.userToken || !state.user) return;
+  try {
+    const res = await fetch(apiUrl('/api/notifications'), {
+      headers: { 'X-User-Token': state.userToken }
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const list = (data.notifications || []).filter((n) => n.is_read === 0 && n.id > lastUserNotifId);
+    if (list.length > 0) {
+      for (const n of list.reverse()) {
+        showAppNotification(n.title, n.message);
+        if (n.id > lastUserNotifId) lastUserNotifId = n.id;
+      }
+      localStorage.setItem('rush_last_user_notif', String(lastUserNotifId));
+      await fetch(apiUrl('/api/notifications/read'), {
+        method: 'POST',
+        headers: { 'X-User-Token': state.userToken }
+      });
+      await loadCurrentUser();
+      await loadBootstrap();
+    }
+  } catch (_) {}
+}
+
+setInterval(pollUserNotifications, 12000);
