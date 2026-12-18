@@ -19,6 +19,7 @@
         </div>
       </a>
       <div class="nav-actions" style="flex-wrap:wrap;">
+        <button class="btn btn-secondary btn-sm" onclick="openGlobalChat()">💬 Global Chat</button>
         <div id="nav-user-area" style="display:flex; align-items:center; gap:8px;">
           <button class="btn btn-secondary btn-sm" onclick="openAuthModal('login')">🔐 Login / Register</button>
         </div>
@@ -39,6 +40,20 @@
   </header>
 
   <main id="tournaments-section" class="container">
+    <section id="enrolled-section" class="enrolled-section" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h3>🎟️ My Enrolled Matches (Paid & Joined)</h3>
+        <small style="color:var(--text-muted);">Aap jin matches me paise dekar join hue hain</small>
+      </div>
+      <div id="enrolled-grid" class="enrolled-grid"></div>
+    </section>
+
+    <div id="status-tabs" class="status-tabs">
+      <button class="status-tab active" onclick="setStatusFilter('upcoming', this)">🟢 Upcoming (Open / Full)</button>
+      <button class="status-tab" onclick="setStatusFilter('live', this)">🔴 Live (Running)</button>
+      <button class="status-tab" onclick="setStatusFilter('completed', this)">🏁 Past Matches (History)</button>
+      <button class="status-tab" onclick="setStatusFilter('all', this)">🔥 All</button>
+    </div>
     <div id="mode-bar" class="mode-bar"></div>
     <div id="tournaments-grid" class="tournaments-grid">
       <p style="color: var(--text-muted);">Loading tournaments...</p>
@@ -93,6 +108,21 @@
           <div class="panel-box">
             <h4 style="margin-bottom: 6px;">📋 Match Rules</h4>
             <div id="m-rules" class="rules-text" style="font-size:0.84rem;"></div>
+          </div>
+
+          <div class="panel-box">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <h4>💬 Match Private Chat (Paid Players Only)</h4>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="loadTournamentChat()">↻ Refresh</button>
+            </div>
+            <div id="t-chat-locked" class="alert alert-info" style="display:none;"></div>
+            <div id="t-chat-area">
+              <div id="t-chat-box" class="chat-box"></div>
+              <form id="t-chat-form" style="display:flex; gap:8px;">
+                <input id="t-chat-input" class="form-control" placeholder="Message match players..." />
+                <button type="submit" class="btn btn-primary btn-sm">Send</button>
+              </form>
+            </div>
           </div>
         </div>
 
@@ -270,6 +300,54 @@
         <button class="btn btn-secondary btn-sm" onclick="closeProfileModal()">✕</button>
       </div>
       <div id="profile-content"></div>
+    </div>
+  </div>
+
+  <!-- Global Website Chat Modal -->
+  <div id="global-chat-modal" class="modal-backdrop">
+    <div class="modal-box" style="max-width:540px;">
+      <div class="modal-header">
+        <h3>💬 Global Lobby Chat</h3>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-secondary btn-sm" onclick="loadGlobalChat()">↻ Refresh</button>
+          <button class="btn btn-secondary btn-sm" onclick="closeGlobalChat()">✕</button>
+        </div>
+      </div>
+      <div id="global-chat-box" class="chat-box" style="height:340px;"></div>
+      <form id="global-chat-form" style="display:flex; gap:8px;">
+        <input id="global-chat-input" class="form-control" placeholder="Sabhi players se chat karein (Login required to send)..." required />
+        <button type="submit" class="btn btn-primary btn-sm">Send</button>
+      </form>
+      <div id="global-chat-msg"></div>
+    </div>
+  </div>
+
+  <!-- Withdraw Money Modal -->
+  <div id="withdraw-modal" class="modal-backdrop">
+    <div class="modal-box" style="max-width:460px;">
+      <div class="modal-header">
+        <h3>💸 Withdraw Money (Min ₹5)</h3>
+        <button class="btn btn-secondary btn-sm" onclick="closeWithdrawModal()">✕</button>
+      </div>
+      <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:12px;">
+        Available Wallet Balance: <strong id="wd-avail-bal" style="color:var(--green);">₹0</strong>
+      </p>
+      <form id="withdraw-form">
+        <div class="form-group">
+          <label>Withdraw Amount (₹) *</label>
+          <input id="wd-amount" type="number" min="5" step="1" class="form-control" placeholder="e.g. 15" required />
+        </div>
+        <div class="form-group">
+          <label>Your UPI ID / PhonePe / GPay Number *</label>
+          <input id="wd-upi" class="form-control" placeholder="e.g. 9876543210@ybl" required />
+        </div>
+        <div class="form-group">
+          <label>Note (Optional)</label>
+          <input id="wd-note" class="form-control" placeholder="Any note for admin" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Request Withdrawal</button>
+        <div id="wd-msg"></div>
+      </form>
     </div>
   </div>
 

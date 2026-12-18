@@ -3,12 +3,14 @@ let state = {
   modes: [],
   tournaments: [],
   activeMode: 'all',
+  activeStatus: 'upcoming',
   currentTournament: null,
   currentRegistrations: [],
   selectedSlot: null,
   userToken: localStorage.getItem('rush_arena_user_token') || '',
   user: null,
   userDeposits: [],
+  userWithdrawals: [],
   userRegistrations: []
 };
 
@@ -55,10 +57,13 @@ async function loadCurrentUser() {
     const data = await res.json();
     state.user = data.user;
     state.userDeposits = data.deposits || [];
+    state.userWithdrawals = data.withdrawals || [];
     state.userRegistrations = data.registrations || [];
     renderNavUser();
+    renderEnrolledMatches();
   } catch {
     renderNavUser();
+    renderEnrolledMatches();
   }
 }
 
@@ -126,12 +131,91 @@ function setMode(slug) {
   renderTournaments();
 }
 
+function setStatusFilter(status, btn) {
+  state.activeStatus = status;
+  document.querySelectorAll('.status-tab').forEach((b) => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderTournaments();
+}
+
+function renderEnrolledMatches() {
+  const sec = document.getElementById('enrolled-section');
+  const grid = document.getElementById('enrolled-grid');
+  if (!state.user || !state.userRegistrations.length) {
+    sec.style.display = 'none';
+    return;
+  }
+  sec.style.display = 'block';
+  grid.innerHTML = state.userRegistrations
+    .map((r) => `
+      <div class="enrolled-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span class="badge badge-${esc(r.tournament_status)}">${esc(r.tournament_status)}</span>
+          <strong>Slot #${r.slot_number}</strong>
+        </div>
+        <div style="font-weight:800; margin-bottom:4px;">${esc(r.title)}</div>
+        <div style="color:var(--text-muted); font-size:0.78rem; margin-bottom:6px;">
+          IGN: ${esc(r.in_game_name)} • ⏰ ${esc(r.match_time)}
+        </div>
+        <div style="font-size:0.78rem; margin-bottom:8px;">
+          Payment: <strong style="color:${r.payment_status === 'verified' ? 'var(--green)' : 'var(--amber)'};">${esc(r.payment_status.toUpperCase())}</strong>
+          ${r.prize_won > 0 ? ` • 🏆 Won: <strong style="color:var(--gold);">₹${r.prize_won}</strong>` : ''}
+        </div>
+        ${r.room_id ? `<div style="background:var(--bg); padding:6px 8px; border-radius:6px; font-size:0.76rem; margin-bottom:8px;">🔑 Room: <code>${esc(r.room_id)}</code> / Pass: <code>${esc(r.room_password)}</code></div>` : ''}
+        <button class="btn btn-primary btn-sm" style="width:100%;" onclick="openTournament(${r.tournament_id})">Open Match & Chat</button>
+      </div>
+    `)
+    .join('');
+}
+
+function formatMatchTiming(matchTime) {
+  const raw = String(matchTime || '').trim();
+  if (!raw) return { label: 'TBA', ts: null };
+  // Parse ISO local datetime like 2026-12-18T20:30
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw)) {
+    const dt = new Date(raw);
+    if (!isNaN(dt.getTime())) {
+      const label = dt.toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true
+      });
+      return { label, ts: dt.getTime() };
+    }
+  }
+  return { label: raw, ts: null };
+}
+
+function getCountdownText(ts) {
+  if (!ts) return '';
+  const diff = ts - Date.now();
+  if (diff <= 0) return '⚡ Starting Now!';
+  const hrs = Math.floor(diff / 3600000);
+  const mins = Math.floor((diff % 3600000) / 60000);
+  const secs = Math.floor((diff % 60000) / 1000);
+  return hrs > 0 ? `⏳ Starts in ${hrs}h ${mins}m ${secs}s` : `⏳ Starts in ${mins}m ${secs}s`;
+}
+
+setInterval(() => {
+  document.querySelectorAll('.match-countdown[data-ts]').forEach((el) => {
+    const ts = Number(el.getAttribute('data-ts'));
+    if (ts) el.textContent = getCountdownText(ts);
+  });
+}, 1000);
+
 function renderTournaments() {
   const grid = document.getElementById('tournaments-grid');
-  const list =
-    state.activeMode === 'all'
-      ? state.tournaments
-      : state.tournaments.filter((t) => t.mode_slug === state.activeMode);
+  let list = state.tournaments;
+  if (state.activeMode !== 'all') {
+    list = list.filter((t) => t.mode_slug === state.activeMode);
+  }
+  if (state.activeStatus === 'upcoming') {
+    list = list.filter((t) => t.status === 'open' || t.status === 'full');
+  } else if (state.activeStatus !== 'all') {
+    list = list.filter((t) => t.status === state.activeStatus);
+  }
 
   if (!list.length) {
     grid.innerHTML = `<div class="panel-box" style="grid-column:1/-1; text-align:center;">Is mode me abhi koi tournament nahi hai.</div>`;
@@ -142,6 +226,8 @@ function renderTournaments() {
     .map((t) => {
       const pct = Math.min(100, Math.round(((t.filled_slots || 0) / (t.max_slots || 1)) * 100));
       const statusClass = `badge-${t.status || 'open'}`;
+      const timing = formatMatchTiming(t.match_time);
+      const totalPool = Number(t.prize_1st || 0) + Number(t.prize_2nd || 0) + Number(t.prize_3rd || 0);
       return `
       <div class="t-card">
         <div class="t-card-top">
@@ -156,14 +242,16 @@ function renderTournaments() {
           <div class="t-meta">
             <span>🎮 ${esc(t.game_name)}</span>
             <span>🗺️ ${esc(t.map_name)}</span>
-            <span>⏰ ${esc(t.match_time)}</span>
+            <span>⏰ <strong>${esc(timing.label)}</strong></span>
           </div>
+          ${timing.ts && (t.status === 'open' || t.status === 'full') ? `<div class="match-countdown" data-ts="${timing.ts}" style="font-size:0.78rem; color:var(--gold); font-weight:700; margin-top:4px;">${getCountdownText(timing.ts)}</div>` : ''}
         </div>
         <div class="prize-row">
           <div class="prize-box"><span>🥇 1st</span><strong>₹${t.prize_1st}</strong></div>
           <div class="prize-box"><span>🥈 2nd</span><strong>₹${t.prize_2nd}</strong></div>
           <div class="prize-box"><span>🥉 3rd</span><strong>₹${t.prize_3rd}</strong></div>
         </div>
+        <div style="font-size:0.78rem; color:var(--text-muted); text-align:center;">Total Prize Pool: <strong style="color:var(--gold);">₹${totalPool}</strong></div>
         <div class="progress-wrap">
           <div class="progress-labels">
             <span>Slots Filled</span>
@@ -226,7 +314,8 @@ function renderModal() {
   sb.textContent = t.status;
   sb.className = `badge badge-${t.status}`;
   document.getElementById('m-title').textContent = t.title;
-  document.getElementById('m-meta').innerHTML = `<span>🎮 ${esc(t.game_name)}</span><span>🗺️ ${esc(t.map_name)}</span><span>⏰ ${esc(t.match_time)}</span>`;
+  const mTiming = formatMatchTiming(t.match_time);
+  document.getElementById('m-meta').innerHTML = `<span>🎮 ${esc(t.game_name)}</span><span>🗺️ ${esc(t.map_name)}</span><span>⏰ <strong>${esc(mTiming.label)}</strong></span>${mTiming.ts ? `<span class="match-countdown" data-ts="${mTiming.ts}" style="color:var(--gold); font-weight:700;">${getCountdownText(mTiming.ts)}</span>` : ''}`;
 
   document.getElementById('m-p1').textContent = `₹${t.prize_1st}`;
   document.getElementById('m-p2').textContent = `₹${t.prize_2nd}`;
@@ -297,6 +386,7 @@ function renderModal() {
 
   slotsGrid.innerHTML = slotHtml.join('');
   slotSelect.innerHTML = optionsHtml.length ? optionsHtml.join('') : '<option value="">All Slots Full</option>';
+  loadTournamentChat();
 }
 
 function selectSlot(slotNum) {
@@ -580,15 +670,25 @@ async function openProfileModal() {
         .join('')
     : '<p style="font-size:0.82rem; color:var(--text-muted);">No deposit requests yet.</p>';
 
+  const wdRows = state.userWithdrawals.length
+    ? state.userWithdrawals
+        .map((w) => `<div style="display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid var(--border); font-size:0.84rem;">
+          <span>₹${w.amount} <small style="color:var(--text-muted);">(${esc(w.upi_id)})</small></span>
+          <span class="badge badge-${w.status === 'approved' ? 'open' : w.status === 'pending' ? 'full' : 'live'}">${esc(w.status)}</span>
+        </div>`)
+        .join('')
+    : '<p style="font-size:0.82rem; color:var(--text-muted);">No withdrawal requests yet.</p>';
+
   document.getElementById('profile-content').innerHTML = `
     <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:16px;">
       ${avatar}
       <div style="flex:1;">
         <h3 style="display:flex; align-items:center; gap:8px;">${esc(u.full_name)} <span class="badge-18">✓ 18+ Verified (${u.age} yrs)</span></h3>
         <div style="color:var(--text-muted); font-size:0.85rem;">@${esc(u.username)} • ${esc(u.email)}</div>
-        <div style="margin-top:8px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+        <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <span style="font-size:1.15rem; font-weight:900; color:var(--green);">Wallet: ₹${Number(u.wallet_balance || 0).toFixed(2).replace(/\.00$/, '')}</span>
           <button class="btn btn-success btn-sm" onclick="closeProfileModal(); openDepositModal();">+ Add Money</button>
+          <button class="btn btn-secondary btn-sm" onclick="closeProfileModal(); openWithdrawModal();">💸 Withdraw</button>
           <button class="btn btn-danger btn-sm" onclick="userLogout()">Logout</button>
         </div>
       </div>
@@ -608,6 +708,11 @@ async function openProfileModal() {
     <div class="panel-box">
       <h4 style="margin-bottom:8px;">💳 Deposit Requests History</h4>
       ${depRows}
+    </div>
+
+    <div class="panel-box">
+      <h4 style="margin-bottom:8px;">💸 Withdrawal Requests History</h4>
+      ${wdRows}
     </div>
   `;
   document.getElementById('profile-modal').classList.add('open');
@@ -635,10 +740,152 @@ async function userLogout() {
   });
   state.userToken = '';
   state.user = null;
+  state.userRegistrations = [];
   localStorage.removeItem('rush_arena_user_token');
   closeProfileModal();
   renderNavUser();
+  renderEnrolledMatches();
 }
+
+// ==================== GLOBAL CHAT, TOURNAMENT CHAT & WITHDRAWAL ====================
+
+function renderChatMessages(containerId, messages) {
+  const box = document.getElementById(containerId);
+  if (!messages.length) {
+    box.innerHTML = '<div style="color:var(--text-muted); font-size:0.82rem; text-align:center; margin:auto;">Abhi koi message nahi hai. Pehla message bhejein!</div>';
+    return;
+  }
+  box.innerHTML = messages
+    .map((m) => `
+      <div class="chat-msg">
+        ${m.sender_avatar ? `<img src="${esc(m.sender_avatar)}" class="avatar-sm" />` : `<div class="avatar-sm">${esc((m.sender_name || 'U')[0].toUpperCase())}</div>`}
+        <div class="chat-bubble">
+          <div class="chat-sender">${esc(m.sender_name)}</div>
+          <div>${esc(m.message)}</div>
+        </div>
+      </div>
+    `)
+    .join('');
+  box.scrollTop = box.scrollHeight;
+}
+
+function openGlobalChat() {
+  document.getElementById('global-chat-modal').classList.add('open');
+  document.getElementById('global-chat-msg').innerHTML = '';
+  loadGlobalChat();
+}
+function closeGlobalChat() {
+  document.getElementById('global-chat-modal').classList.remove('open');
+}
+
+async function loadGlobalChat() {
+  const res = await fetch(apiUrl('/api/chat/global'));
+  const data = await res.json();
+  renderChatMessages('global-chat-box', data.messages || []);
+}
+
+document.getElementById('global-chat-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msgEl = document.getElementById('global-chat-msg');
+  if (!state.userToken) {
+    msgEl.innerHTML = '<div class="alert alert-error">Message bhejne ke liye pehle Login karein!</div>';
+    return;
+  }
+  const input = document.getElementById('global-chat-input');
+  const message = input.value.trim();
+  if (!message) return;
+
+  const res = await fetch(apiUrl('/api/chat/global'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-User-Token': state.userToken },
+    body: JSON.stringify({ message })
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    msgEl.innerHTML = `<div class="alert alert-error">${esc(data.error)}</div>`;
+    return;
+  }
+  input.value = '';
+  msgEl.innerHTML = '';
+  await loadGlobalChat();
+});
+
+async function loadTournamentChat() {
+  const t = state.currentTournament;
+  const locked = document.getElementById('t-chat-locked');
+  const area = document.getElementById('t-chat-area');
+  if (!t) return;
+
+  const headers = {};
+  if (state.userToken) headers['X-User-Token'] = state.userToken;
+
+  const res = await fetch(apiUrl(`/api/tournaments/${t.id}/chat`), { headers });
+  const data = await res.json();
+  if (!res.ok || !data.allowed) {
+    locked.style.display = 'block';
+    locked.textContent = data.error || 'Sirf is match me paise dekar join hue players hi chat kar sakte hain.';
+    area.style.display = 'none';
+    return;
+  }
+  locked.style.display = 'none';
+  area.style.display = 'block';
+  renderChatMessages('t-chat-box', data.messages || []);
+}
+
+document.getElementById('t-chat-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const t = state.currentTournament;
+  const input = document.getElementById('t-chat-input');
+  const message = input.value.trim();
+  if (!t || !message || !state.userToken) return;
+
+  const res = await fetch(apiUrl(`/api/tournaments/${t.id}/chat`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-User-Token': state.userToken },
+    body: JSON.stringify({ message })
+  });
+  if (res.ok) {
+    input.value = '';
+    await loadTournamentChat();
+  }
+});
+
+function openWithdrawModal() {
+  if (!state.user) {
+    openAuthModal('login');
+    return;
+  }
+  document.getElementById('wd-msg').innerHTML = '';
+  document.getElementById('wd-avail-bal').textContent = `₹${state.user.wallet_balance || 0}`;
+  document.getElementById('withdraw-modal').classList.add('open');
+}
+function closeWithdrawModal() {
+  document.getElementById('withdraw-modal').classList.remove('open');
+}
+
+document.getElementById('withdraw-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById('wd-msg');
+  msg.innerHTML = '<div class="alert alert-info">Sending withdrawal request...</div>';
+  const res = await fetch(apiUrl('/api/wallet/withdraw'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-User-Token': state.userToken },
+    body: JSON.stringify({
+      amount: Number(document.getElementById('wd-amount').value),
+      upi_id: document.getElementById('wd-upi').value.trim(),
+      note: document.getElementById('wd-note').value.trim()
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    msg.innerHTML = `<div class="alert alert-error">${esc(data.error)}</div>`;
+    return;
+  }
+  msg.innerHTML = `<div class="alert alert-success">✅ ${esc(data.message)}</div>`;
+  document.getElementById('withdraw-form').reset();
+  await loadCurrentUser();
+  document.getElementById('wd-avail-bal').textContent = `₹${state.user?.wallet_balance || 0}`;
+});
 
 loadBootstrap();
 loadCurrentUser();

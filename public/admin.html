@@ -98,28 +98,37 @@
               <input id="tf-fee" type="number" step="0.5" class="form-control" value="1" />
             </div>
             <div class="form-group">
-              <label>Max Slots (48 for Survival, 2 for 1v1, 4 for 2v2)</label>
-              <input id="tf-slots" type="number" class="form-control" value="48" />
+              <label>Max Slots (48 / 50 Players, 2 for 1v1, 4 for 2v2)</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="tf-slots" type="number" class="form-control" value="48" />
+                <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('tf-slots').value=48">48</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('tf-slots').value=50">50</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('tf-slots').value=2">2</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('tf-slots').value=4">4</button>
+              </div>
             </div>
             <div class="form-group">
-              <label>🥇 1st Prize (₹)</label>
-              <input id="tf-p1" type="number" step="0.5" class="form-control" value="15" />
+              <label>🥇 1st Prize (₹) <span id="tf-pool-total" style="color:var(--gold); font-weight:800; margin-left:6px;">(Total Pool: ₹30)</span></label>
+              <input id="tf-p1" type="number" step="0.5" class="form-control" value="15" oninput="updatePoolPreview()" />
             </div>
             <div class="form-group">
               <label>🥈 2nd Prize (₹)</label>
-              <input id="tf-p2" type="number" step="0.5" class="form-control" value="10" />
+              <input id="tf-p2" type="number" step="0.5" class="form-control" value="10" oninput="updatePoolPreview()" />
             </div>
             <div class="form-group">
               <label>🥉 3rd Prize (₹)</label>
-              <input id="tf-p3" type="number" step="0.5" class="form-control" value="5" />
+              <input id="tf-p3" type="number" step="0.5" class="form-control" value="5" oninput="updatePoolPreview()" />
             </div>
             <div class="form-group">
               <label>🛡️ Admin Share (₹)</label>
               <input id="tf-admin-share" type="number" step="0.5" class="form-control" value="20" />
             </div>
             <div class="form-group">
-              <label>Match Time</label>
-              <input id="tf-time" class="form-control" value="Today • 8:30 PM IST" />
+              <label>⏰ Match Start Timing (Pick Date/Time or Type)</label>
+              <div style="display:flex; gap:6px;">
+                <input id="tf-time-picker" type="datetime-local" class="form-control" style="max-width:210px;" onchange="if(this.value) document.getElementById('tf-time').value=this.value;" />
+                <input id="tf-time" class="form-control" value="Today • 8:30 PM IST" />
+              </div>
             </div>
             <div class="form-group">
               <label>Map Name</label>
@@ -211,6 +220,21 @@
               </tr>
             </thead>
             <tbody id="admin-deposits-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-box">
+        <h3 style="margin-bottom:10px;">💸 User Withdrawal Requests</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th><th>User</th><th>Amount</th><th>UPI ID / Number</th>
+                <th>Note</th><th>Status</th><th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="admin-withdrawals-tbody"></tbody>
           </table>
         </div>
       </div>

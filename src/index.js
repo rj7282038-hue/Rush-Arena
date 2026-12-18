@@ -200,16 +200,29 @@ export default {
 
         const { results: myRegistrations } = await db
           .prepare(`
-            SELECT r.id, r.tournament_id, r.slot_number, r.in_game_name, r.payment_status, r.winner_rank, r.prize_won, t.title, t.match_time, t.status AS tournament_status
+            SELECT r.id, r.tournament_id, r.slot_number, r.in_game_name, r.payment_status, r.winner_rank, r.prize_won,
+                   t.title, t.mode_slug, t.entry_fee, t.match_time, t.status AS tournament_status,
+                   t.room_id, t.room_password, t.room_visible
             FROM registrations r
             JOIN tournaments t ON t.id = r.tournament_id
-            WHERE r.user_id = ?1
+            WHERE r.user_id = ?1 AND r.payment_status != 'rejected'
             ORDER BY r.id DESC LIMIT 25
           `)
           .bind(user.id)
           .all();
 
-        return json({ user, deposits: deposits || [], registrations: myRegistrations || [] });
+        const { results: withdrawals } = await db
+          .prepare('SELECT id, amount, upi_id, note, status, admin_note, created_at, reviewed_at FROM withdrawal_requests WHERE user_id = ?1 ORDER BY id DESC LIMIT 25')
+          .bind(user.id)
+          .all();
+
+        const safeRegs = (myRegistrations || []).map((r) => ({
+          ...r,
+          room_id: (r.room_visible === 2 || (r.room_visible === 1 && r.payment_status === 'verified')) ? r.room_id : '',
+          room_password: (r.room_visible === 2 || (r.room_visible === 1 && r.payment_status === 'verified')) ? r.room_password : ''
+        }));
+
+        return json({ user, deposits: deposits || [], withdrawals: withdrawals || [], registrations: safeRegs });
       }
 
       if (method === 'PUT' && path === '/api/auth/profile') {
@@ -260,6 +273,70 @@ export default {
           id: res.meta?.last_row_id,
           message: `₹${amount} ki deposit request Admin ko bhej di gayi hai! Verify hote hi aapke wallet me add ho jayegi.`
         }, 201);
+      }
+
+      if (method === 'POST' && path === '/api/wallet/withdraw') {
+        const user = await getAuthUser(request, db);
+        if (!user) return json({ error: 'Withdraw karne ke liye pehle Login karein.' }, 401);
+
+        const b = await readBody(request);
+        const amount = Number(b.amount);
+        const upiId = String(b.upi_id || '').trim();
+        const note = String(b.note || '').trim();
+
+        if (!Number.isFinite(amount) || amount < 5) {
+          return json({ error: 'Minimum withdrawal ₹5 hai!' }, 400);
+        }
+        if (!upiId) {
+          return json({ error: 'Apna UPI ID ya PhonePe/GPay number daalein.' }, 400);
+        }
+        if (user.wallet_balance < amount) {
+          return json({ error: `Wallet me itna balance nahi hai (Available: ₹${user.wallet_balance}).` }, 400);
+        }
+
+        const deduct = await db
+          .prepare('UPDATE users SET wallet_balance = wallet_balance - ?1 WHERE id = ?2 AND wallet_balance >= ?1')
+          .bind(amount, user.id)
+          .run();
+        if (!deduct.meta?.changes) {
+          return json({ error: 'Insufficient wallet balance.' }, 400);
+        }
+
+        const res = await db
+          .prepare("INSERT INTO withdrawal_requests (user_id, amount, upi_id, note, status) VALUES (?1, ?2, ?3, ?4, 'pending')")
+          .bind(user.id, amount, upiId, note)
+          .run();
+
+        return json({
+          ok: true,
+          id: res.meta?.last_row_id,
+          message: `₹${amount} ki withdrawal request Admin ko bhej di gayi hai!`
+        }, 201);
+      }
+
+      // ==================== GLOBAL & TOURNAMENT CHAT ====================
+
+      if (method === 'GET' && path === '/api/chat/global') {
+        const { results } = await db
+          .prepare('SELECT id, user_id, sender_name, sender_avatar, message, created_at FROM chat_messages WHERE tournament_id IS NULL ORDER BY id DESC LIMIT 50')
+          .all();
+        return json({ messages: (results || []).reverse() });
+      }
+
+      if (method === 'POST' && path === '/api/chat/global') {
+        const user = await getAuthUser(request, db);
+        if (!user) return json({ error: 'Chat karne ke liye pehle Login karein.' }, 401);
+
+        const b = await readBody(request);
+        const message = String(b.message || '').trim().slice(0, 400);
+        if (!message) return json({ error: 'Message likhein.' }, 400);
+
+        await db
+          .prepare('INSERT INTO chat_messages (tournament_id, user_id, sender_name, sender_avatar, message) VALUES (NULL, ?1, ?2, ?3, ?4)')
+          .bind(user.id, user.full_name, user.avatar_url || '', message)
+          .run();
+
+        return json({ ok: true }, 201);
       }
 
       // ==================== PUBLIC TOURNAMENT ROUTES ====================
@@ -498,6 +575,52 @@ export default {
         }, 201);
       }
 
+      // Per-Tournament Private Chat (Only paid/enrolled players in that tournament!)
+      if (method === 'GET' && (match = path.match(/^\/api\/tournaments\/(\d+)\/chat$/))) {
+        const tid = Number(match[1]);
+        const user = await getAuthUser(request, db);
+        if (!user) {
+          return json({ allowed: false, error: 'Tournament chat dekhne ke liye Login karein.' }, 401);
+        }
+        const enrolled = await db
+          .prepare("SELECT id FROM registrations WHERE tournament_id = ?1 AND user_id = ?2 AND payment_status != 'rejected'")
+          .bind(tid, user.id)
+          .first();
+        if (!enrolled) {
+          return json({ allowed: false, error: 'Sirf is match me paise dekar join hue players hi chat kar sakte hain!' }, 403);
+        }
+        const { results } = await db
+          .prepare('SELECT id, user_id, sender_name, sender_avatar, message, created_at FROM chat_messages WHERE tournament_id = ?1 ORDER BY id DESC LIMIT 50')
+          .bind(tid)
+          .all();
+        return json({ allowed: true, messages: (results || []).reverse() });
+      }
+
+      if (method === 'POST' && (match = path.match(/^\/api\/tournaments\/(\d+)\/chat$/))) {
+        const tid = Number(match[1]);
+        const user = await getAuthUser(request, db);
+        if (!user) return json({ error: 'Login required' }, 401);
+
+        const enrolled = await db
+          .prepare("SELECT id FROM registrations WHERE tournament_id = ?1 AND user_id = ?2 AND payment_status != 'rejected'")
+          .bind(tid, user.id)
+          .first();
+        if (!enrolled) {
+          return json({ error: 'Sirf is match me paise dekar join hue players hi message bhej sakte hain!' }, 403);
+        }
+
+        const b = await readBody(request);
+        const message = String(b.message || '').trim().slice(0, 400);
+        if (!message) return json({ error: 'Message likhein.' }, 400);
+
+        await db
+          .prepare('INSERT INTO chat_messages (tournament_id, user_id, sender_name, sender_avatar, message) VALUES (?1, ?2, ?3, ?4, ?5)')
+          .bind(tid, user.id, user.full_name, user.avatar_url || '', message)
+          .run();
+
+        return json({ ok: true }, 201);
+      }
+
       // ==================== ADMIN ROUTES ====================
 
       if (method === 'POST' && path === '/api/admin/login') {
@@ -543,6 +666,7 @@ export default {
                 (SELECT COUNT(*) FROM tournaments) AS total_tournaments,
                 (SELECT COUNT(*) FROM users) AS total_users,
                 (SELECT COUNT(*) FROM deposit_requests WHERE status = 'pending') AS pending_deposits,
+                (SELECT COUNT(*) FROM withdrawal_requests WHERE status = 'pending') AS pending_withdrawals,
                 COUNT(CASE WHEN payment_status = 'verified' THEN 1 END) AS verified_players,
                 COUNT(CASE WHEN payment_status = 'pending' THEN 1 END) AS pending_players,
                 COALESCE(SUM(CASE WHEN payment_status = 'verified' THEN amount_paid ELSE 0 END), 0) AS total_collected,
@@ -590,6 +714,70 @@ export default {
             return json({ ok: true, message: 'Deposit request rejected.' });
           }
           return json({ error: 'Invalid action' }, 400);
+        }
+
+        if (method === 'GET' && path === '/api/admin/withdrawals') {
+          const { results } = await db
+            .prepare(`
+              SELECT w.*, u.username, u.email, u.full_name, u.avatar_url, u.wallet_balance
+              FROM withdrawal_requests w
+              JOIN users u ON u.id = w.user_id
+              ORDER BY CASE WHEN w.status = 'pending' THEN 0 ELSE 1 END, w.id DESC
+            `)
+            .all();
+          return json({ withdrawals: results || [] });
+        }
+
+        if (method === 'PUT' && (match = path.match(/^\/api\/admin\/withdrawals\/(\d+)$/))) {
+          const id = Number(match[1]);
+          const b = await readBody(request);
+          const action = b.action;
+          const adminNote = String(b.admin_note || '').trim();
+
+          const wd = await db.prepare('SELECT * FROM withdrawal_requests WHERE id = ?1').bind(id).first();
+          if (!wd) return json({ error: 'Withdrawal request not found' }, 404);
+          if (wd.status !== 'pending') return json({ error: `Already ${wd.status}` }, 400);
+
+          if (action === 'approve') {
+            await db
+              .prepare("UPDATE withdrawal_requests SET status = 'approved', admin_note = ?1, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?2")
+              .bind(adminNote, id)
+              .run();
+            return json({ ok: true, message: `₹${wd.amount} withdrawal marked as Paid!` });
+          } else if (action === 'reject') {
+            await db.batch([
+              db.prepare("UPDATE withdrawal_requests SET status = 'rejected', admin_note = ?1, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?2").bind(adminNote, id),
+              db.prepare('UPDATE users SET wallet_balance = wallet_balance + ?1 WHERE id = ?2').bind(wd.amount, wd.user_id)
+            ]);
+            return json({ ok: true, message: `Withdrawal rejected & ₹${wd.amount} refunded to user wallet.` });
+          }
+          return json({ error: 'Invalid action' }, 400);
+        }
+
+        if (method === 'POST' && (match = path.match(/^\/api\/admin\/registrations\/(\d+)\/credit-prize$/))) {
+          const id = Number(match[1]);
+          const b = await readBody(request);
+          const rank = b.winner_rank ? Number(b.winner_rank) : null;
+          const prize = Number(b.prize_won || 0);
+
+          const reg = await db.prepare('SELECT * FROM registrations WHERE id = ?1').bind(id).first();
+          if (!reg) return json({ error: 'Registration not found' }, 404);
+
+          const prevPrize = Number(reg.prize_won || 0);
+          const diff = prize - prevPrize;
+
+          const batch = [
+            db.prepare('UPDATE registrations SET winner_rank = ?1, prize_won = ?2 WHERE id = ?3').bind(rank, prize, id)
+          ];
+          if (reg.user_id && diff !== 0) {
+            batch.push(db.prepare('UPDATE users SET wallet_balance = MAX(0, wallet_balance + ?1) WHERE id = ?2').bind(diff, reg.user_id));
+          }
+          await db.batch(batch);
+          return json({
+            ok: true,
+            credited_to_wallet: Boolean(reg.user_id && diff !== 0),
+            message: reg.user_id ? `Prize ₹${prize} updated & credited to user wallet!` : `Prize ₹${prize} updated (Guest player - no user account linked).`
+          });
         }
 
         if (method === 'GET' && path === '/api/admin/users') {

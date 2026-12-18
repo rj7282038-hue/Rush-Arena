@@ -112,3 +112,33 @@ CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_deposits_user ON deposit_requests(user_id);
 CREATE INDEX IF NOT EXISTS idx_deposits_status ON deposit_requests(status);
+
+-- 8. Chat Messages (Global Lobby Chat: tournament_id IS NULL | Tournament Chat: tournament_id = ID)
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tournament_id INTEGER DEFAULT NULL,
+  user_id INTEGER NOT NULL,
+  sender_name TEXT NOT NULL,
+  sender_avatar TEXT DEFAULT '',
+  message TEXT NOT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- 9. User Withdrawal Requests
+CREATE TABLE IF NOT EXISTS withdrawal_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  amount REAL NOT NULL CHECK(amount >= 5),
+  upi_id TEXT NOT NULL,
+  note TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending', -- pending, approved, rejected
+  admin_note TEXT DEFAULT '',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  reviewed_at DATETIME DEFAULT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_tournament ON chat_messages(tournament_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_withdrawals_user ON withdrawal_requests(user_id);
+CREATE INDEX IF NOT EXISTS idx_withdrawals_status ON withdrawal_requests(status);

@@ -83,6 +83,7 @@ function renderStats() {
     <div class="stat-card"><span>Total Tournaments</span><strong>${s.total_tournaments || 0}</strong></div>
     <div class="stat-card"><span>Registered Users (18+)</span><strong style="color:#93c5fd;">${s.total_users || 0}</strong></div>
     <div class="stat-card"><span>Pending Deposits</span><strong style="color:var(--amber);">${s.pending_deposits || 0}</strong></div>
+    <div class="stat-card"><span>Pending Withdrawals</span><strong style="color:var(--accent);">${s.pending_withdrawals || 0}</strong></div>
     <div class="stat-card"><span>Verified Players</span><strong style="color:var(--green);">${s.verified_players || 0}</strong></div>
     <div class="stat-card"><span>Total Collected</span><strong>₹${s.total_collected || 0}</strong></div>
     <div class="stat-card"><span>Prizes Awarded</span><strong style="color:#93c5fd;">₹${s.total_prizes_awarded || 0}</strong></div>
@@ -114,10 +115,12 @@ function renderTournamentsTable() {
         <td>${esc(t.mode_name || t.mode_slug)}</td>
         <td>₹${t.entry_fee}</td>
         <td>${t.filled_slots}/${t.max_slots} <small>(${t.pending_slots} pend)</small></td>
-        <td>₹${t.prize_1st} / ₹${t.prize_2nd} / ₹${t.prize_3rd} / <span style="color:var(--text-muted);">₹${t.admin_share}</span></td>
+        <td><strong>Pool: ₹${Number(t.prize_1st || 0) + Number(t.prize_2nd || 0) + Number(t.prize_3rd || 0)}</strong><br/><small>₹${t.prize_1st} / ₹${t.prize_2nd} / ₹${t.prize_3rd} (Admin ₹${t.admin_share})</small></td>
         <td>${t.room_id ? `<code>${esc(t.room_id)}</code> / <code>${esc(t.room_password)}</code>` : '<span style="color:var(--text-muted);">Not Set</span>'}<br/><small>Vis: ${t.room_visible === 2 ? 'Public' : t.room_visible === 1 ? 'Players' : 'Hidden'}</small></td>
         <td><span class="badge badge-${esc(t.status)}">${esc(t.status)}</span></td>
-        <td>
+        <td style="display:flex; gap:5px; flex-wrap:wrap;">
+          ${(t.status === 'open' || t.status === 'full') ? `<button class="btn btn-success btn-sm" onclick="quickStatus(${t.id}, 'live')">▶ Start</button>` : ''}
+          ${t.status === 'live' ? `<button class="btn btn-secondary btn-sm" onclick="quickStatus(${t.id}, 'completed')">🏁 Finish</button>` : ''}
           <button class="btn btn-secondary btn-sm" onclick="editTournament(${t.id})">Edit</button>
           <button class="btn btn-danger btn-sm" onclick="deleteTournament(${t.id})">Del</button>
         </td>
@@ -142,13 +145,32 @@ function editTournament(id) {
   document.getElementById('tf-p3').value = t.prize_3rd;
   document.getElementById('tf-admin-share').value = t.admin_share;
   document.getElementById('tf-time').value = t.match_time;
+  document.getElementById('tf-time-picker').value = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(t.match_time || '') ? t.match_time.slice(0, 16) : '';
   document.getElementById('tf-map').value = t.map_name;
   document.getElementById('tf-room-id').value = t.room_id || '';
   document.getElementById('tf-room-pass').value = t.room_password || '';
   document.getElementById('tf-room-vis').value = String(t.room_visible || 0);
   document.getElementById('tf-featured').value = String(t.is_featured || 0);
   document.getElementById('tf-rules').value = t.rules || '';
+  updatePoolPreview();
   window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function updatePoolPreview() {
+  const p1 = Number(document.getElementById('tf-p1').value || 0);
+  const p2 = Number(document.getElementById('tf-p2').value || 0);
+  const p3 = Number(document.getElementById('tf-p3').value || 0);
+  document.getElementById('tf-pool-total').textContent = `(Total Pool: ₹${p1 + p2 + p3})`;
+}
+
+async function quickStatus(id, newStatus) {
+  const t = adminData.tournaments.find((x) => x.id === id);
+  if (!t) return;
+  await api(`/api/admin/tournaments/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ ...t, status: newStatus })
+  });
+  await showDashboard();
 }
 
 function resetTournamentForm() {
@@ -255,7 +277,12 @@ async function updateReg(id, body) {
 async function setWinner(id, rankStr, p1, p2, p3) {
   const rank = Number(rankStr);
   const prize = rank === 1 ? p1 : rank === 2 ? p2 : rank === 3 ? p3 : 0;
-  await updateReg(id, { winner_rank: rank || null, prize_won: prize });
+  const res = await api(`/api/admin/registrations/${id}/credit-prize`, {
+    method: 'POST',
+    body: JSON.stringify({ winner_rank: rank || null, prize_won: prize })
+  });
+  alert(res.message);
+  await showDashboard();
 }
 
 async function deleteReg(id) {
@@ -392,8 +419,9 @@ if (adminToken) {
 // ==================== DEPOSITS & USERS MANAGEMENT ====================
 
 async function loadDepositsAndUsers() {
-  const [depData, userData] = await Promise.all([
+  const [depData, wdData, userData] = await Promise.all([
     api('/api/admin/deposits'),
+    api('/api/admin/withdrawals'),
     api('/api/admin/users')
   ]);
 
@@ -434,6 +462,32 @@ async function loadDepositsAndUsers() {
         )
         .join('')
     : '<tr><td colspan="7" style="color:var(--text-muted);">Abhi koi deposit request nahi hai.</td></tr>';
+
+  const wdBody = document.getElementById('admin-withdrawals-tbody');
+  const wds = wdData.withdrawals || [];
+  wdBody.innerHTML = wds.length
+    ? wds
+        .map(
+          (w) => `
+        <tr>
+          <td>#${w.id}</td>
+          <td><strong>${esc(w.full_name)}</strong><br/><small style="color:var(--text-muted);">@${esc(w.username)} • ${esc(w.email)}</small></td>
+          <td><strong style="color:var(--accent); font-size:1rem;">₹${w.amount}</strong></td>
+          <td><code>${esc(w.upi_id)}</code></td>
+          <td>${esc(w.note || '-')}</td>
+          <td><span class="badge badge-${w.status === 'approved' ? 'open' : w.status === 'pending' ? 'full' : 'live'}">${esc(w.status)}</span></td>
+          <td>
+            ${
+              w.status === 'pending'
+                ? `<button class="btn btn-success btn-sm" onclick="handleWithdrawal(${w.id}, 'approve')">✓ Mark Paid</button>
+                   <button class="btn btn-danger btn-sm" onclick="handleWithdrawal(${w.id}, 'reject')">✕ Reject & Refund</button>`
+                : '<small style="color:var(--text-muted);">Reviewed</small>'
+            }
+          </td>
+        </tr>`
+        )
+        .join('')
+    : '<tr><td colspan="7" style="color:var(--text-muted);">Abhi koi withdrawal request nahi hai.</td></tr>';
 
   const usersBody = document.getElementById('admin-users-tbody');
   const users = userData.users || [];
@@ -476,6 +530,14 @@ async function editUserWallet(id) {
   await api(`/api/admin/users/${id}/wallet`, {
     method: 'PUT',
     body: JSON.stringify({ wallet_balance: val })
+  });
+  await showDashboard();
+}
+
+async function handleWithdrawal(id, action) {
+  await api(`/api/admin/withdrawals/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ action })
   });
   await showDashboard();
 }

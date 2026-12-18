@@ -148,3 +148,38 @@ WHERE id = ?2;
 UPDATE users
 SET wallet_balance = wallet_balance - ?1
 WHERE id = ?2 AND wallet_balance >= ?1;
+
+-- ============================================================================
+-- CHAT, WITHDRAWAL REQUESTS & PRIZE CREDIT QUERIES
+-- ============================================================================
+
+-- 24. GET GLOBAL CHAT MESSAGES
+SELECT id, tournament_id, user_id, sender_name, sender_avatar, message, created_at
+FROM chat_messages
+WHERE tournament_id IS NULL
+ORDER BY id DESC LIMIT 50;
+
+-- 25. GET TOURNAMENT-SPECIFIC CHAT MESSAGES (PAID/JOINED USERS ONLY)
+SELECT id, tournament_id, user_id, sender_name, sender_avatar, message, created_at
+FROM chat_messages
+WHERE tournament_id = ?1
+ORDER BY id DESC LIMIT 50;
+
+-- 26. SEND CHAT MESSAGE
+INSERT INTO chat_messages (tournament_id, user_id, sender_name, sender_avatar, message)
+VALUES (?1, ?2, ?3, ?4, ?5);
+
+-- 27. CREATE WITHDRAWAL REQUEST & DEDUCT BALANCE
+UPDATE users SET wallet_balance = wallet_balance - ?1 WHERE id = ?2 AND wallet_balance >= ?1;
+
+INSERT INTO withdrawal_requests (user_id, amount, upi_id, note, status)
+VALUES (?1, ?2, ?3, ?4, 'pending');
+
+-- 28. ADMIN: LIST ALL WITHDRAWAL REQUESTS
+SELECT w.*, u.username, u.email, u.full_name, u.avatar_url, u.wallet_balance
+FROM withdrawal_requests w
+JOIN users u ON u.id = w.user_id
+ORDER BY CASE WHEN w.status = 'pending' THEN 0 ELSE 1 END, w.id DESC;
+
+-- 29. ADMIN: CREDIT PRIZE TO USER WALLET
+UPDATE users SET wallet_balance = wallet_balance + ?1 WHERE id = ?2;
