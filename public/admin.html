@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel — Rush Arena</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .admin-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+    .tab-btn { background: var(--bg-card); border: 1px solid var(--border); color: var(--text-muted); padding: 9px 16px; border-radius: 10px; cursor: pointer; font-weight: 700; }
+    .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 16px; }
+    .stat-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+    .stat-card span { font-size: 0.78rem; color: var(--text-muted); display: block; }
+    .stat-card strong { font-size: 1.4rem; color: var(--gold); }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 720px) { .two-col { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <nav class="navbar">
+    <div class="container nav-inner">
+      <a href="/" class="brand">
+        <div class="brand-logo">RA</div>
+        <div>
+          <div class="brand-title">RUSH ARENA ADMIN</div>
+          <div class="brand-sub">Full Website, QR, Room & Tournament Control</div>
+        </div>
+      </a>
+      <div class="nav-actions">
+        <a href="/" class="btn btn-secondary btn-sm">← Live Website</a>
+        <button id="logout-btn" class="btn btn-danger btn-sm" style="display:none;" onclick="logout()">Logout</button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Login View -->
+  <div id="login-view" class="container" style="max-width:420px; margin-top:60px;">
+    <div class="panel-box">
+      <h2 style="margin-bottom:6px;">🔐 Admin Login</h2>
+      <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:14px;">Default password: <code>admin123</code> (Site Settings se change kar sakte hain)</p>
+      <form id="login-form">
+        <div class="form-group">
+          <label>Admin Password</label>
+          <input id="admin-pass-input" type="password" class="form-control" placeholder="Enter admin password" required />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Login to Dashboard</button>
+        <div id="login-msg"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Dashboard View -->
+  <div id="dashboard-view" class="container" style="display:none; padding-bottom:50px;">
+    <div class="stats-grid" id="stats-grid"></div>
+
+    <div class="admin-tabs">
+      <button class="tab-btn active" onclick="switchTab('tournaments', this)">🏆 Tournaments & Room ID</button>
+      <button class="tab-btn" onclick="switchTab('players', this)">👥 Players & 48-Slot Verify</button>
+      <button class="tab-btn" onclick="switchTab('deposits', this)">💰 Deposit Requests & Users</button>
+      <button class="tab-btn" onclick="switchTab('modes', this)">🎮 Game Modes</button>
+      <button class="tab-btn" onclick="switchTab('settings', this)">⚙️ Site Settings & Payment QR</button>
+    </div>
+
+    <!-- TAB 1: TOURNAMENTS -->
+    <div id="tab-tournaments" class="tab-pane active">
+      <div class="panel-box">
+        <h3 id="t-form-title" style="margin-bottom:12px;">➕ Create / Edit Tournament</h3>
+        <form id="tournament-form">
+          <input type="hidden" id="tf-id" />
+          <div class="two-col">
+            <div class="form-group">
+              <label>Tournament Title *</label>
+              <input id="tf-title" class="form-control" placeholder="e.g. Bermuda ₹1 Mega Survival" required />
+            </div>
+            <div class="form-group">
+              <label>Game Name</label>
+              <input id="tf-game" class="form-control" value="Free Fire" />
+            </div>
+            <div class="form-group">
+              <label>Game Mode *</label>
+              <select id="tf-mode" class="form-control"></select>
+            </div>
+            <div class="form-group">
+              <label>Status</label>
+              <select id="tf-status" class="form-control">
+                <option value="open">Open (Accepting Players)</option>
+                <option value="full">Full</option>
+                <option value="live">Live</option>
+                <option value="completed">Completed</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Entry Fee (₹)</label>
+              <input id="tf-fee" type="number" step="0.5" class="form-control" value="1" />
+            </div>
+            <div class="form-group">
+              <label>Max Slots (48 for Survival, 2 for 1v1, 4 for 2v2)</label>
+              <input id="tf-slots" type="number" class="form-control" value="48" />
+            </div>
+            <div class="form-group">
+              <label>🥇 1st Prize (₹)</label>
+              <input id="tf-p1" type="number" step="0.5" class="form-control" value="15" />
+            </div>
+            <div class="form-group">
+              <label>🥈 2nd Prize (₹)</label>
+              <input id="tf-p2" type="number" step="0.5" class="form-control" value="10" />
+            </div>
+            <div class="form-group">
+              <label>🥉 3rd Prize (₹)</label>
+              <input id="tf-p3" type="number" step="0.5" class="form-control" value="5" />
+            </div>
+            <div class="form-group">
+              <label>🛡️ Admin Share (₹)</label>
+              <input id="tf-admin-share" type="number" step="0.5" class="form-control" value="20" />
+            </div>
+            <div class="form-group">
+              <label>Match Time</label>
+              <input id="tf-time" class="form-control" value="Today • 8:30 PM IST" />
+            </div>
+            <div class="form-group">
+              <label>Map Name</label>
+              <input id="tf-map" class="form-control" value="Bermuda" />
+            </div>
+            <div class="form-group">
+              <label>🔑 Game Room ID</label>
+              <input id="tf-room-id" class="form-control" placeholder="e.g. 98234123" />
+            </div>
+            <div class="form-group">
+              <label>🔒 Game Room Password</label>
+              <input id="tf-room-pass" class="form-control" placeholder="e.g. RUSH123" />
+            </div>
+            <div class="form-group">
+              <label>Room Visibility</label>
+              <select id="tf-room-vis" class="form-control">
+                <option value="0">Hidden (Not Released Yet)</option>
+                <option value="1">Verified Registered Players Only</option>
+                <option value="2">Public (Visible to Everyone)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Featured on Top?</label>
+              <select id="tf-featured" class="form-control">
+                <option value="0">No</option>
+                <option value="1">Yes (Pin to Top)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Match Rules (Optional — uses default site rules if empty)</label>
+            <textarea id="tf-rules" rows="3" class="form-control"></textarea>
+          </div>
+          <div style="display:flex; gap:10px;">
+            <button type="submit" class="btn btn-primary">Save Tournament</button>
+            <button type="button" class="btn btn-secondary" onclick="resetTournamentForm()">Clear / New</button>
+          </div>
+          <div id="tf-msg"></div>
+        </form>
+      </div>
+
+      <div class="panel-box">
+        <h3 style="margin-bottom:10px;">📋 All Tournaments</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th><th>Title</th><th>Mode</th><th>Fee</th><th>Slots</th>
+                <th>Prizes (1/2/3/Admin)</th><th>Room ID/Pass</th><th>Status</th><th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="admin-tournaments-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: PLAYERS & SLOT VERIFICATION -->
+    <div id="tab-players" class="tab-pane">
+      <div class="panel-box">
+        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:14px;">
+          <h3>👥 Manage Registrations & Winners</h3>
+          <select id="player-t-select" class="form-control" style="max-width:340px;" onchange="loadTournamentPlayers()"></select>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Slot</th><th>Player</th><th>FF UID</th><th>IGN</th><th>Phone</th>
+                <th>UTR</th><th>Status</th><th>Winner</th><th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="admin-players-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2.5: DEPOSIT REQUESTS & USERS -->
+    <div id="tab-deposits" class="tab-pane">
+      <div class="panel-box">
+        <h3 style="margin-bottom:10px;">💰 Pending & Past Deposit Requests</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th><th>User (Name / ID / Age)</th><th>Amount</th><th>Screenshot</th>
+                <th>UTR</th><th>Status</th><th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="admin-deposits-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-box">
+        <h3 style="margin-bottom:10px;">👤 Registered Users (18+ Verified)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th><th>Photo & Name</th><th>Gmail</th><th>User ID</th>
+                <th>Age</th><th>Wallet Balance</th><th>Edit Balance</th>
+              </tr>
+            </thead>
+            <tbody id="admin-users-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: GAME MODES -->
+    <div id="tab-modes" class="tab-pane">
+      <div class="panel-box">
+        <h3 style="margin-bottom:12px;">➕ Add New Game Mode</h3>
+        <form id="mode-form" class="two-col">
+          <div class="form-group">
+            <label>Mode Name *</label>
+            <input id="mf-name" class="form-control" placeholder="e.g. Clash Squad 4v4" required />
+          </div>
+          <div class="form-group">
+            <label>Badge Label</label>
+            <input id="mf-badge" class="form-control" placeholder="e.g. 4v4 Custom" />
+          </div>
+          <div class="form-group">
+            <label>Default Slots</label>
+            <input id="mf-slots" type="number" class="form-control" value="48" />
+          </div>
+          <div class="form-group">
+            <label>Description</label>
+            <input id="mf-desc" class="form-control" placeholder="Short description" />
+          </div>
+          <div><button type="submit" class="btn btn-primary">Add Mode</button></div>
+        </form>
+      </div>
+
+      <div class="panel-box">
+        <h3 style="margin-bottom:10px;">🎮 Existing Modes</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Slug</th><th>Name</th><th>Badge</th><th>Default Slots</th><th>Active</th><th>Actions</th></tr></thead>
+            <tbody id="admin-modes-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: SITE SETTINGS & QR -->
+    <div id="tab-settings" class="tab-pane">
+      <div class="panel-box">
+        <h3 style="margin-bottom:12px;">⚙️ Edit Everything on Website & Payment QR</h3>
+        <form id="settings-form">
+          <div class="two-col">
+            <div class="form-group">
+              <label>Site Name</label>
+              <input id="sf-site_name" class="form-control" />
+            </div>
+            <div class="form-group">
+              <label>Site Tagline</label>
+              <input id="sf-site_tagline" class="form-control" />
+            </div>
+            <div class="form-group">
+              <label>UPI ID (for Payments)</label>
+              <input id="sf-upi_id" class="form-control" placeholder="yourname@upi" />
+            </div>
+            <div class="form-group">
+              <label>Theme Accent Color</label>
+              <input id="sf-theme_accent" type="color" class="form-control" style="height:40px;" />
+            </div>
+          </div>
+
+          <div class="panel-box" style="background:var(--bg); margin-top:8px;">
+            <h4 style="margin-bottom:8px;">📱 Payment QR Code Image</h4>
+            <div class="two-col" style="align-items:center;">
+              <div>
+                <div class="form-group">
+                  <label>Upload QR Image (PNG/JPG)</label>
+                  <input id="qr-file-input" type="file" accept="image/*" class="form-control" onchange="handleQrUpload(event)" />
+                </div>
+                <div class="form-group">
+                  <label>Or Paste QR Image URL / Base64</label>
+                  <input id="sf-payment_qr_url" class="form-control" placeholder="Leave empty to auto-generate UPI QR" />
+                </div>
+              </div>
+              <div style="text-align:center;">
+                <img id="sf-qr-preview" src="" alt="QR Preview" style="max-width:140px; max-height:140px; background:#fff; padding:6px; border-radius:8px; display:none; margin:0 auto;" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Announcement Banner Text</label>
+            <input id="sf-announcement_text" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label>Hero Title</label>
+            <input id="sf-hero_title" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label>Hero Subtitle</label>
+            <textarea id="sf-hero_subtitle" rows="2" class="form-control"></textarea>
+          </div>
+          <div class="form-group">
+            <label>Payment Instructions</label>
+            <textarea id="sf-payment_instructions" rows="3" class="form-control"></textarea>
+          </div>
+          <div class="form-group">
+            <label>Default Tournament Rules</label>
+            <textarea id="sf-default_rules" rows="4" class="form-control"></textarea>
+          </div>
+          <div class="two-col">
+            <div class="form-group"><label>WhatsApp Link</label><input id="sf-whatsapp_link" class="form-control" /></div>
+            <div class="form-group"><label>Telegram Link</label><input id="sf-telegram_link" class="form-control" /></div>
+            <div class="form-group"><label>Instagram Link</label><input id="sf-instagram_link" class="form-control" /></div>
+            <div class="form-group"><label>Footer Text</label><input id="sf-footer_text" class="form-control" /></div>
+            <div class="form-group">
+              <label>Change Admin Password (Optional)</label>
+              <input id="sf-admin_password" type="password" class="form-control" placeholder="Leave blank to keep current" />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary">Save All Settings</button>
+          <div id="sf-msg"></div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="/config.js"></script>
+  <script src="/admin.js"></script>
+</body>
+</html>

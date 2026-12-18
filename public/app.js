@@ -1,0 +1,644 @@
+let state = {
+  settings: {},
+  modes: [],
+  tournaments: [],
+  activeMode: 'all',
+  currentTournament: null,
+  currentRegistrations: [],
+  selectedSlot: null,
+  userToken: localStorage.getItem('rush_arena_user_token') || '',
+  user: null,
+  userDeposits: [],
+  userRegistrations: []
+};
+
+const esc = (str) =>
+  String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+async function loadBootstrap() {
+  try {
+    const res = await fetch(apiUrl('/api/bootstrap'));
+    const data = await res.json();
+    state.settings = data.settings || {};
+    state.modes = data.modes || [];
+    state.tournaments = data.tournaments || [];
+    applySettings();
+    renderModes();
+    renderTournaments();
+  } catch (err) {
+    document.getElementById('tournaments-grid').innerHTML =
+      '<div class="alert alert-error">Failed to load tournaments. Please refresh.</div>';
+  }
+}
+
+async function loadCurrentUser() {
+  if (!state.userToken) {
+    state.user = null;
+    renderNavUser();
+    return;
+  }
+  try {
+    const res = await fetch(apiUrl('/api/auth/me'), {
+      headers: { 'X-User-Token': state.userToken }
+    });
+    if (!res.ok) {
+      state.userToken = '';
+      localStorage.removeItem('rush_arena_user_token');
+      state.user = null;
+      renderNavUser();
+      return;
+    }
+    const data = await res.json();
+    state.user = data.user;
+    state.userDeposits = data.deposits || [];
+    state.userRegistrations = data.registrations || [];
+    renderNavUser();
+  } catch {
+    renderNavUser();
+  }
+}
+
+function renderNavUser() {
+  const area = document.getElementById('nav-user-area');
+  if (!state.user) {
+    area.innerHTML = `<button class="btn btn-secondary btn-sm" onclick="openAuthModal('login')">🔐 Login / Register</button>`;
+    return;
+  }
+  const u = state.user;
+  const avatarHtml = u.avatar_url
+    ? `<img src="${esc(u.avatar_url)}" class="avatar-sm" alt="Avatar" />`
+    : `<div class="avatar-sm">${esc((u.full_name || 'U')[0].toUpperCase())}</div>`;
+
+  area.innerHTML = `
+    <div class="wallet-pill" onclick="openDepositModal()" title="Click to Add Money">
+      <span>💰 ₹${Number(u.wallet_balance || 0).toFixed(2).replace(/\.00$/, '')}</span>
+      <span class="wallet-plus">+</span>
+    </div>
+    <div class="user-pill" onclick="openProfileModal()">
+      ${avatarHtml}
+      <span>${esc(u.full_name)}</span>
+      <span class="badge-18">18+</span>
+    </div>
+  `;
+}
+
+function applySettings() {
+  const s = state.settings;
+  if (s.theme_accent) {
+    document.documentElement.style.setProperty('--accent', s.theme_accent);
+  }
+  document.title = `${s.site_name || 'Rush Arena'} — Free Fire Tournaments`;
+  document.getElementById('site-name').textContent = s.site_name || 'RUSH ARENA';
+  document.getElementById('site-tagline').textContent = s.site_tagline || '';
+  document.getElementById('announcement-bar').textContent = s.announcement_text || '';
+  document.getElementById('hero-title').textContent = s.hero_title || 'PLAY FOR ₹1. WIN REAL PRIZES.';
+  document.getElementById('hero-subtitle').textContent = s.hero_subtitle || '';
+  document.getElementById('default-rules').textContent = s.default_rules || '';
+  document.getElementById('footer-text').textContent = s.footer_text || '';
+
+  const links = [];
+  if (s.whatsapp_link) links.push(`<a class="btn btn-secondary btn-sm" target="_blank" href="${esc(s.whatsapp_link)}">💬 WhatsApp</a>`);
+  if (s.telegram_link) links.push(`<a class="btn btn-secondary btn-sm" target="_blank" href="${esc(s.telegram_link)}">✈️ Telegram</a>`);
+  if (s.instagram_link) links.push(`<a class="btn btn-secondary btn-sm" target="_blank" href="${esc(s.instagram_link)}">📸 Instagram</a>`);
+  document.getElementById('social-links').innerHTML = links.join('');
+}
+
+function renderModes() {
+  const bar = document.getElementById('mode-bar');
+  const buttons = [
+    `<button class="mode-pill ${state.activeMode === 'all' ? 'active' : ''}" onclick="setMode('all')">🎮 All Modes</button>`
+  ];
+  for (const m of state.modes) {
+    buttons.push(
+      `<button class="mode-pill ${state.activeMode === m.slug ? 'active' : ''}" onclick="setMode('${esc(m.slug)}')">${esc(m.name)}</button>`
+    );
+  }
+  bar.innerHTML = buttons.join('');
+}
+
+function setMode(slug) {
+  state.activeMode = slug;
+  renderModes();
+  renderTournaments();
+}
+
+function renderTournaments() {
+  const grid = document.getElementById('tournaments-grid');
+  const list =
+    state.activeMode === 'all'
+      ? state.tournaments
+      : state.tournaments.filter((t) => t.mode_slug === state.activeMode);
+
+  if (!list.length) {
+    grid.innerHTML = `<div class="panel-box" style="grid-column:1/-1; text-align:center;">Is mode me abhi koi tournament nahi hai.</div>`;
+    return;
+  }
+
+  grid.innerHTML = list
+    .map((t) => {
+      const pct = Math.min(100, Math.round(((t.filled_slots || 0) / (t.max_slots || 1)) * 100));
+      const statusClass = `badge-${t.status || 'open'}`;
+      return `
+      <div class="t-card">
+        <div class="t-card-top">
+          <div>
+            <span class="badge badge-mode">${esc(t.mode_name || t.mode_slug)}</span>
+            <span class="badge ${statusClass}">${esc(t.status)}</span>
+          </div>
+          <div style="font-weight:900; font-size:1.1rem; color:var(--green);">₹${t.entry_fee} Entry</div>
+        </div>
+        <div>
+          <div class="t-title">${esc(t.title)}</div>
+          <div class="t-meta">
+            <span>🎮 ${esc(t.game_name)}</span>
+            <span>🗺️ ${esc(t.map_name)}</span>
+            <span>⏰ ${esc(t.match_time)}</span>
+          </div>
+        </div>
+        <div class="prize-row">
+          <div class="prize-box"><span>🥇 1st</span><strong>₹${t.prize_1st}</strong></div>
+          <div class="prize-box"><span>🥈 2nd</span><strong>₹${t.prize_2nd}</strong></div>
+          <div class="prize-box"><span>🥉 3rd</span><strong>₹${t.prize_3rd}</strong></div>
+        </div>
+        <div class="progress-wrap">
+          <div class="progress-labels">
+            <span>Slots Filled</span>
+            <strong>${t.filled_slots} / ${t.max_slots} Players</strong>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+        </div>
+        <button class="btn btn-primary" onclick="openTournament(${t.id})">
+          View ${t.max_slots} Slots & Join (₹${t.entry_fee})
+        </button>
+      </div>`;
+    })
+    .join('');
+}
+
+async function openTournament(id) {
+  const modal = document.getElementById('t-modal');
+  modal.classList.add('open');
+  document.getElementById('reg-msg').innerHTML = '';
+  document.getElementById('room-result').innerHTML = '';
+
+  const res = await fetch(apiUrl(`/api/tournaments/${id}`));
+  const data = await res.json();
+  if (!res.ok) {
+    alert(data.error || 'Error loading tournament');
+    closeModal();
+    return;
+  }
+
+  state.currentTournament = data.tournament;
+  state.currentRegistrations = data.registrations || [];
+  state.selectedSlot = null;
+  renderModal();
+}
+
+function closeModal() {
+  document.getElementById('t-modal').classList.remove('open');
+}
+
+function toggleUtrField() {
+  const method = document.getElementById('reg-pay-method').value;
+  const utrGroup = document.getElementById('utr-group');
+  const utrInput = document.getElementById('reg-utr');
+  if (method === 'wallet') {
+    utrGroup.style.display = 'none';
+    utrInput.required = false;
+  } else {
+    utrGroup.style.display = 'block';
+    utrInput.required = true;
+  }
+}
+
+function renderModal() {
+  const t = state.currentTournament;
+  const regs = state.currentRegistrations;
+  const regBySlot = new Map(regs.map((r) => [r.slot_number, r]));
+
+  document.getElementById('m-mode-badge').textContent = t.mode_name || t.mode_slug;
+  const sb = document.getElementById('m-status-badge');
+  sb.textContent = t.status;
+  sb.className = `badge badge-${t.status}`;
+  document.getElementById('m-title').textContent = t.title;
+  document.getElementById('m-meta').innerHTML = `<span>🎮 ${esc(t.game_name)}</span><span>🗺️ ${esc(t.map_name)}</span><span>⏰ ${esc(t.match_time)}</span>`;
+
+  document.getElementById('m-p1').textContent = `₹${t.prize_1st}`;
+  document.getElementById('m-p2').textContent = `₹${t.prize_2nd}`;
+  document.getElementById('m-p3').textContent = `₹${t.prize_3rd}`;
+  document.getElementById('m-admin-share').textContent = `₹${t.admin_share}`;
+  document.getElementById('m-entry-fee').textContent = `₹${t.entry_fee}`;
+  document.getElementById('m-slot-count').textContent = `${regs.length}/${t.max_slots}`;
+  document.getElementById('m-rules').textContent = t.rules || state.settings.default_rules || '';
+  document.getElementById('m-pay-instructions').textContent = state.settings.payment_instructions || '';
+
+  // Wallet option in registration form
+  const optWallet = document.getElementById('opt-wallet-pay');
+  if (state.user) {
+    optWallet.disabled = false;
+    optWallet.textContent = `Wallet Balance (Available: ₹${state.user.wallet_balance})`;
+    if (!document.getElementById('reg-name').value) {
+      document.getElementById('reg-name').value = state.user.full_name || '';
+    }
+  } else {
+    optWallet.disabled = true;
+    optWallet.textContent = 'Wallet Balance (Login required)';
+  }
+  toggleUtrField();
+
+  const upiId = t.effective_upi_id || 'rusharena@upi';
+  document.getElementById('m-upi-id').textContent = upiId;
+  const qrImg = document.getElementById('m-qr-img');
+  if (t.effective_qr_url) {
+    qrImg.src = t.effective_qr_url;
+  } else {
+    const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(state.settings.site_name || 'Rush Arena')}&am=${t.entry_fee}&cu=INR`;
+    qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(upiUri)}`;
+  }
+
+  const slotsGrid = document.getElementById('slots-grid');
+  const slotSelect = document.getElementById('reg-slot');
+  const slotHtml = [];
+  const optionsHtml = [];
+
+  for (let s = 1; s <= t.max_slots; s++) {
+    const r = regBySlot.get(s);
+    if (r) {
+      const rankIcon = r.winner_rank === 1 ? '🥇 ' : r.winner_rank === 2 ? '🥈 ' : r.winner_rank === 3 ? '🥉 ' : '';
+      const statusColor = r.payment_status === 'verified' ? 'var(--green)' : 'var(--amber)';
+      slotHtml.push(`
+        <div class="slot-item booked">
+          <div class="slot-num">
+            <span>#${s}</span>
+            <span style="color:${statusColor}; font-size:0.68rem;">${r.payment_status.toUpperCase()}</span>
+          </div>
+          <div class="slot-player">${rankIcon}${esc(r.in_game_name)}</div>
+          <div class="slot-uid">UID: ${esc(r.game_uid)}</div>
+        </div>
+      `);
+    } else {
+      if (state.selectedSlot === null) state.selectedSlot = s;
+      const isSel = state.selectedSlot === s;
+      slotHtml.push(`
+        <div class="slot-item available ${isSel ? 'selected' : ''}" onclick="selectSlot(${s})">
+          <div class="slot-num"><span>#${s}</span><span style="color:var(--green); font-size:0.68rem;">OPEN</span></div>
+          <div class="slot-player" style="color:var(--text-muted); font-weight:500;">Tap to Book</div>
+          <div class="slot-uid">₹${t.entry_fee} Entry</div>
+        </div>
+      `);
+      optionsHtml.push(`<option value="${s}" ${isSel ? 'selected' : ''}>Slot #${s} (Available)</option>`);
+    }
+  }
+
+  slotsGrid.innerHTML = slotHtml.join('');
+  slotSelect.innerHTML = optionsHtml.length ? optionsHtml.join('') : '<option value="">All Slots Full</option>';
+}
+
+function selectSlot(slotNum) {
+  state.selectedSlot = slotNum;
+  renderModal();
+}
+
+function copyUpi() {
+  const upi = document.getElementById('m-upi-id').textContent;
+  navigator.clipboard.writeText(upi);
+  alert('UPI ID copied: ' + upi);
+}
+
+document.getElementById('register-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const t = state.currentTournament;
+  const msgEl = document.getElementById('reg-msg');
+  msgEl.innerHTML = '<div class="alert alert-info">Booking slot...</div>';
+
+  const payload = {
+    payment_method: document.getElementById('reg-pay-method').value,
+    slot_number: Number(document.getElementById('reg-slot').value),
+    player_name: document.getElementById('reg-name').value.trim(),
+    game_uid: document.getElementById('reg-uid').value.trim(),
+    in_game_name: document.getElementById('reg-ign').value.trim(),
+    phone: document.getElementById('reg-phone').value.trim(),
+    utr_number: document.getElementById('reg-utr').value.trim()
+  };
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (state.userToken) headers['X-User-Token'] = state.userToken;
+
+  const res = await fetch(apiUrl(`/api/tournaments/${t.id}/register`), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+
+  if (!res.ok) {
+    msgEl.innerHTML = `<div class="alert alert-error">${esc(data.error)}</div>`;
+    return;
+  }
+
+  msgEl.innerHTML = `<div class="alert alert-success">✅ ${esc(data.message)}</div>`;
+  document.getElementById('register-form').reset();
+  await loadCurrentUser();
+  await openTournament(t.id);
+  await loadBootstrap();
+});
+
+async function checkRoomAccess() {
+  const t = state.currentTournament;
+  const uid = document.getElementById('room-check-uid').value.trim();
+  const out = document.getElementById('room-result');
+  if (!uid) {
+    out.innerHTML = '<div class="alert alert-error">Apna Free Fire UID daalein.</div>';
+    return;
+  }
+
+  const res = await fetch(apiUrl(`/api/tournaments/${t.id}/room-access`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ game_uid: uid })
+  });
+  const data = await res.json();
+
+  if (!data.unlocked) {
+    out.innerHTML = `<div class="alert alert-info">${esc(data.message || data.error)}</div>`;
+    return;
+  }
+
+  out.innerHTML = `
+    <div class="alert alert-success">
+      <strong>🔓 Room Unlocked!</strong><br/>
+      Room ID: <code>${esc(data.room_id || 'TBA')}</code><br/>
+      Password: <code>${esc(data.room_password || 'TBA')}</code>
+    </div>`;
+}
+
+// ==================== AUTH, PROFILE & ADD MONEY ====================
+
+function openAuthModal(tab = 'login') {
+  document.getElementById('auth-modal').classList.add('open');
+  switchAuthTab(tab);
+}
+function closeAuthModal() {
+  document.getElementById('auth-modal').classList.remove('open');
+}
+function switchAuthTab(tab) {
+  document.getElementById('tab-btn-login').classList.toggle('active', tab === 'login');
+  document.getElementById('tab-btn-register').classList.toggle('active', tab === 'register');
+  document.getElementById('user-login-form').style.display = tab === 'login' ? 'block' : 'none';
+  document.getElementById('user-register-form').style.display = tab === 'register' ? 'block' : 'none';
+}
+
+function compressImage(file, maxDim, cb) {
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      cb(canvas.toDataURL('image/jpeg', 0.8));
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function compressAvatar(event, hiddenId, previewId) {
+  const file = event.target.files[0];
+  if (!file) return;
+  compressImage(file, 200, (dataUrl) => {
+    document.getElementById(hiddenId).value = dataUrl;
+    const prev = document.getElementById(previewId);
+    prev.src = dataUrl;
+    prev.style.display = 'block';
+  });
+}
+
+function compressScreenshot(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  compressImage(file, 650, (dataUrl) => {
+    document.getElementById('dep-screenshot-data').value = dataUrl;
+    const prev = document.getElementById('dep-screenshot-preview');
+    prev.src = dataUrl;
+    prev.style.display = 'block';
+  });
+}
+
+document.getElementById('user-login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById('ul-msg');
+  msg.innerHTML = '<div class="alert alert-info">Logging in...</div>';
+  const res = await fetch(apiUrl('/api/auth/login'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: document.getElementById('ul-identifier').value.trim(),
+      password: document.getElementById('ul-password').value
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    msg.innerHTML = `<div class="alert alert-error">${esc(data.error)}</div>`;
+    return;
+  }
+  state.userToken = data.token;
+  localStorage.setItem('rush_arena_user_token', data.token);
+  await loadCurrentUser();
+  closeAuthModal();
+});
+
+document.getElementById('user-register-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById('ur-msg');
+  const age = Number(document.getElementById('ur-age').value);
+  if (age < 18) {
+    msg.innerHTML = '<div class="alert alert-error">Sirf 18+ users hi register kar sakte hain!</div>';
+    return;
+  }
+  msg.innerHTML = '<div class="alert alert-info">Creating account...</div>';
+  const res = await fetch(apiUrl('/api/auth/register'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      full_name: document.getElementById('ur-name').value.trim(),
+      email: document.getElementById('ur-email').value.trim(),
+      username: document.getElementById('ur-username').value.trim(),
+      age,
+      password: document.getElementById('ur-password').value,
+      avatar_url: document.getElementById('ur-avatar-data').value
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    msg.innerHTML = `<div class="alert alert-error">${esc(data.error)}</div>`;
+    return;
+  }
+  state.userToken = data.token;
+  localStorage.setItem('rush_arena_user_token', data.token);
+  await loadCurrentUser();
+  closeAuthModal();
+});
+
+// Add Money / Deposit Modal
+function openDepositModal() {
+  if (!state.user) {
+    openAuthModal('login');
+    return;
+  }
+  document.getElementById('dep-msg').innerHTML = '';
+  const upiId = state.settings.upi_id || 'rusharena@upi';
+  document.getElementById('dep-upi-id').textContent = upiId;
+  const qrImg = document.getElementById('dep-qr-img');
+  if (state.settings.payment_qr_url) {
+    qrImg.src = state.settings.payment_qr_url;
+  } else {
+    const amt = document.getElementById('dep-amount').value || 10;
+    const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(state.settings.site_name || 'Rush Arena')}&am=${amt}&cu=INR`;
+    qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(upiUri)}`;
+  }
+  document.getElementById('deposit-modal').classList.add('open');
+}
+
+function closeDepositModal() {
+  document.getElementById('deposit-modal').classList.remove('open');
+}
+
+function setDepositAmt(amt, btn) {
+  document.getElementById('dep-amount').value = amt;
+  document.querySelectorAll('.amount-chip').forEach((c) => c.classList.remove('active'));
+  btn.classList.add('active');
+}
+
+function copyDepositUpi() {
+  const upi = document.getElementById('dep-upi-id').textContent;
+  navigator.clipboard.writeText(upi);
+  alert('UPI ID copied: ' + upi);
+}
+
+document.getElementById('deposit-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById('dep-msg');
+  const amount = Number(document.getElementById('dep-amount').value);
+  const screenshotUrl = document.getElementById('dep-screenshot-data').value;
+  if (amount < 5) {
+    msg.innerHTML = '<div class="alert alert-error">Minimum deposit ₹5 hai!</div>';
+    return;
+  }
+  if (!screenshotUrl) {
+    msg.innerHTML = '<div class="alert alert-error">Payment screenshot upload karein!</div>';
+    return;
+  }
+  msg.innerHTML = '<div class="alert alert-info">Sending request to Admin...</div>';
+
+  const res = await fetch(apiUrl('/api/wallet/deposit'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-User-Token': state.userToken
+    },
+    body: JSON.stringify({
+      amount,
+      screenshot_url: screenshotUrl,
+      utr_number: document.getElementById('dep-utr').value.trim()
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    msg.innerHTML = `<div class="alert alert-error">${esc(data.error)}</div>`;
+    return;
+  }
+  msg.innerHTML = `<div class="alert alert-success">✅ ${esc(data.message)}</div>`;
+  document.getElementById('deposit-form').reset();
+  document.getElementById('dep-screenshot-data').value = '';
+  document.getElementById('dep-screenshot-preview').style.display = 'none';
+  await loadCurrentUser();
+});
+
+// Profile Modal
+async function openProfileModal() {
+  await loadCurrentUser();
+  if (!state.user) return;
+  const u = state.user;
+  const avatar = u.avatar_url
+    ? `<img src="${esc(u.avatar_url)}" class="avatar-lg" />`
+    : `<div class="avatar-lg">${esc((u.full_name || 'U')[0].toUpperCase())}</div>`;
+
+  const depRows = state.userDeposits.length
+    ? state.userDeposits
+        .map((d) => `<div style="display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid var(--border); font-size:0.84rem;">
+          <span>₹${d.amount} <small style="color:var(--text-muted);">${esc(d.utr_number || '')}</small></span>
+          <span class="badge badge-${d.status === 'approved' ? 'open' : d.status === 'pending' ? 'full' : 'live'}">${esc(d.status)}</span>
+        </div>`)
+        .join('')
+    : '<p style="font-size:0.82rem; color:var(--text-muted);">No deposit requests yet.</p>';
+
+  document.getElementById('profile-content').innerHTML = `
+    <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:16px;">
+      ${avatar}
+      <div style="flex:1;">
+        <h3 style="display:flex; align-items:center; gap:8px;">${esc(u.full_name)} <span class="badge-18">✓ 18+ Verified (${u.age} yrs)</span></h3>
+        <div style="color:var(--text-muted); font-size:0.85rem;">@${esc(u.username)} • ${esc(u.email)}</div>
+        <div style="margin-top:8px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <span style="font-size:1.15rem; font-weight:900; color:var(--green);">Wallet: ₹${Number(u.wallet_balance || 0).toFixed(2).replace(/\.00$/, '')}</span>
+          <button class="btn btn-success btn-sm" onclick="closeProfileModal(); openDepositModal();">+ Add Money</button>
+          <button class="btn btn-danger btn-sm" onclick="userLogout()">Logout</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-box">
+      <h4 style="margin-bottom:8px;">✏️ Update Photo / Name</h4>
+      <div class="two-col" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        <input id="prof-edit-name" class="form-control" value="${esc(u.full_name)}" />
+        <input type="file" accept="image/*" class="form-control" onchange="compressAvatar(event, 'prof-edit-avatar', 'prof-edit-prev')" />
+      </div>
+      <input type="hidden" id="prof-edit-avatar" value="${esc(u.avatar_url || '')}" />
+      <img id="prof-edit-prev" style="display:none;" />
+      <button class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="saveProfile()">Save Profile</button>
+    </div>
+
+    <div class="panel-box">
+      <h4 style="margin-bottom:8px;">💳 Deposit Requests History</h4>
+      ${depRows}
+    </div>
+  `;
+  document.getElementById('profile-modal').classList.add('open');
+}
+
+function closeProfileModal() {
+  document.getElementById('profile-modal').classList.remove('open');
+}
+
+async function saveProfile() {
+  const full_name = document.getElementById('prof-edit-name').value.trim();
+  const avatar_url = document.getElementById('prof-edit-avatar').value;
+  await fetch(apiUrl('/api/auth/profile'), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'X-User-Token': state.userToken },
+    body: JSON.stringify({ full_name, avatar_url })
+  });
+  await openProfileModal();
+}
+
+async function userLogout() {
+  await fetch(apiUrl('/api/auth/logout'), {
+    method: 'POST',
+    headers: { 'X-User-Token': state.userToken }
+  });
+  state.userToken = '';
+  state.user = null;
+  localStorage.removeItem('rush_arena_user_token');
+  closeProfileModal();
+  renderNavUser();
+}
+
+loadBootstrap();
+loadCurrentUser();

@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: rush-arena-web
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: ./public
