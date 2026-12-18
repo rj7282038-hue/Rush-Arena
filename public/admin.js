@@ -113,7 +113,7 @@ function renderTournamentsTable() {
         <td>#${t.id}</td>
         <td><strong>${esc(t.title)}</strong><br/><small style="color:var(--text-muted);">${esc(t.match_time)}</small></td>
         <td>${esc(t.mode_name || t.mode_slug)}</td>
-        <td>₹${t.entry_fee}</td>
+        <td>₹${t.entry_fee} + ₹${t.platform_fee || 0} Fee</td>
         <td>${t.filled_slots}/${t.max_slots} <small>(${t.pending_slots} pend)</small></td>
         <td><strong>Pool: ₹${Number(t.prize_1st || 0) + Number(t.prize_2nd || 0) + Number(t.prize_3rd || 0)}</strong><br/><small>₹${t.prize_1st} / ₹${t.prize_2nd} / ₹${t.prize_3rd} (Admin ₹${t.admin_share})</small></td>
         <td>${t.room_id ? `<code>${esc(t.room_id)}</code> / <code>${esc(t.room_password)}</code>` : '<span style="color:var(--text-muted);">Not Set</span>'}<br/><small>Vis: ${t.room_visible === 2 ? 'Public' : t.room_visible === 1 ? 'Players' : 'Hidden'}</small></td>
@@ -139,6 +139,7 @@ function editTournament(id) {
   document.getElementById('tf-mode').value = t.mode_slug;
   document.getElementById('tf-status').value = t.status;
   document.getElementById('tf-fee').value = t.entry_fee;
+  document.getElementById('tf-platform-fee').value = t.platform_fee ?? 1;
   document.getElementById('tf-slots').value = t.max_slots;
   document.getElementById('tf-p1').value = t.prize_1st;
   document.getElementById('tf-p2').value = t.prize_2nd;
@@ -188,6 +189,7 @@ document.getElementById('tournament-form').addEventListener('submit', async (e) 
     mode_slug: document.getElementById('tf-mode').value,
     status: document.getElementById('tf-status').value,
     entry_fee: Number(document.getElementById('tf-fee').value),
+    platform_fee: Number(document.getElementById('tf-platform-fee').value),
     max_slots: Number(document.getElementById('tf-slots').value),
     prize_1st: Number(document.getElementById('tf-p1').value),
     prize_2nd: Number(document.getElementById('tf-p2').value),

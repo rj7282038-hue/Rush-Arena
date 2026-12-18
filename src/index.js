@@ -516,12 +516,20 @@ export default {
           return json({ error: `Registration closed (Tournament status: ${tournament.status})` }, 400);
         }
 
+        const totalFee = Number(tournament.entry_fee || 0) + Number(tournament.platform_fee || 0);
+
+        // Enforce: 1 user can enroll only ONCE per match!
+        const existingUserReg = await db
+          .prepare("SELECT id, slot_number FROM registrations WHERE tournament_id = ?1 AND user_id = ?2 AND payment_status != 'rejected'")
+          .bind(id, authUser.id)
+          .first();
+        if (existingUserReg) {
+          return json({ error: `Aap pehle se is match me Slot #${existingUserReg.slot_number} par enrolled hain! Ek user ek match me sirf ek baar hi enroll kar sakta hai.` }, 409);
+        }
+
         if (paymentMethod === 'wallet') {
-          if (!authUser) {
-            return json({ error: 'Wallet se pay karne ke liye pehle Login karein.' }, 401);
-          }
-          if (authUser.wallet_balance < tournament.entry_fee) {
-            return json({ error: `Wallet me kam balance hai (Available: ₹${authUser.wallet_balance}). Pehle Add Money karein!` }, 400);
+          if (authUser.wallet_balance < totalFee) {
+            return json({ error: `Please add more balance to enroll in this game! (Required: ₹${totalFee}, Available: ₹${authUser.wallet_balance})` }, 400);
           }
         }
 
@@ -569,7 +577,7 @@ export default {
         if (paymentMethod === 'wallet') {
           const deduct = await db
             .prepare('UPDATE users SET wallet_balance = wallet_balance - ?1 WHERE id = ?2 AND wallet_balance >= ?1')
-            .bind(tournament.entry_fee, authUser.id)
+            .bind(totalFee, authUser.id)
             .run();
           if (!deduct.meta?.changes) {
             return json({ error: 'Insufficient wallet balance.' }, 400);
@@ -583,7 +591,7 @@ export default {
               phone, utr_number, amount_paid, payment_status
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
           `)
-          .bind(id, authUser ? authUser.id : null, slotNumber, playerName, gameUid, inGameName, phone, utrNumber, tournament.entry_fee, initialStatus)
+          .bind(id, authUser ? authUser.id : null, slotNumber, playerName, gameUid, inGameName, phone, utrNumber, totalFee, initialStatus)
           .run();
 
         if (occupied.size + 1 >= tournament.max_slots) {
@@ -877,15 +885,15 @@ export default {
           const res = await db
             .prepare(`
               INSERT INTO tournaments (
-                title, game_name, mode_slug, entry_fee, max_slots,
+                title, game_name, mode_slug, entry_fee, platform_fee, max_slots,
                 prize_1st, prize_2nd, prize_3rd, admin_share,
                 status, match_time, map_name, room_id, room_password, room_visible,
                 custom_qr_url, custom_upi_id, rules, is_featured
-              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
             `)
             .bind(
               String(b.title), String(b.game_name || 'Free Fire'), String(b.mode_slug),
-              Number(b.entry_fee ?? 1), Number(b.max_slots ?? 48),
+              Number(b.entry_fee ?? 1), Number(b.platform_fee ?? 1), Number(b.max_slots ?? 48),
               Number(b.prize_1st ?? 15), Number(b.prize_2nd ?? 10), Number(b.prize_3rd ?? 5), Number(b.admin_share ?? 20),
               String(b.status || 'open'), String(b.match_time || 'Today • 8:30 PM IST'), String(b.map_name || 'Bermuda'),
               String(b.room_id || ''), String(b.room_password || ''), Number(b.room_visible ?? 0),
@@ -901,16 +909,16 @@ export default {
           await db
             .prepare(`
               UPDATE tournaments SET
-                title = ?1, game_name = ?2, mode_slug = ?3, entry_fee = ?4, max_slots = ?5,
-                prize_1st = ?6, prize_2nd = ?7, prize_3rd = ?8, admin_share = ?9,
-                status = ?10, match_time = ?11, map_name = ?12,
-                room_id = ?13, room_password = ?14, room_visible = ?15,
-                custom_qr_url = ?16, custom_upi_id = ?17, rules = ?18, is_featured = ?19
-              WHERE id = ?20
+                title = ?1, game_name = ?2, mode_slug = ?3, entry_fee = ?4, platform_fee = ?5, max_slots = ?6,
+                prize_1st = ?7, prize_2nd = ?8, prize_3rd = ?9, admin_share = ?10,
+                status = ?11, match_time = ?12, map_name = ?13,
+                room_id = ?14, room_password = ?15, room_visible = ?16,
+                custom_qr_url = ?17, custom_upi_id = ?18, rules = ?19, is_featured = ?20
+              WHERE id = ?21
             `)
             .bind(
               String(b.title), String(b.game_name || 'Free Fire'), String(b.mode_slug),
-              Number(b.entry_fee ?? 1), Number(b.max_slots ?? 48),
+              Number(b.entry_fee ?? 1), Number(b.platform_fee ?? 1), Number(b.max_slots ?? 48),
               Number(b.prize_1st ?? 15), Number(b.prize_2nd ?? 10), Number(b.prize_3rd ?? 5), Number(b.admin_share ?? 20),
               String(b.status || 'open'), String(b.match_time || ''), String(b.map_name || 'Bermuda'),
               String(b.room_id || ''), String(b.room_password || ''), Number(b.room_visible ?? 0),

@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS tournaments (
   game_name TEXT NOT NULL DEFAULT 'Free Fire',
   mode_slug TEXT NOT NULL,
   entry_fee REAL NOT NULL DEFAULT 1,
+  platform_fee REAL NOT NULL DEFAULT 1,
   max_slots INTEGER NOT NULL DEFAULT 48,
   prize_1st REAL NOT NULL DEFAULT 15,
   prize_2nd REAL NOT NULL DEFAULT 10,

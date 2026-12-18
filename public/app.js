@@ -251,6 +251,9 @@ function renderTournaments() {
       const statusClass = `badge-${t.status || 'open'}`;
       const timing = formatMatchTiming(t.match_time);
       const totalPool = Number(t.prize_1st || 0) + Number(t.prize_2nd || 0) + Number(t.prize_3rd || 0);
+      const platFee = Number(t.platform_fee || 0);
+      const totalFee = Number(t.entry_fee || 0) + platFee;
+      const feeLabel = platFee > 0 ? `₹${t.entry_fee} + ₹${platFee} Fee` : `₹${t.entry_fee} Entry`;
       return `
       <div class="t-card">
         <div class="t-card-top">
@@ -258,7 +261,10 @@ function renderTournaments() {
             <span class="badge badge-mode">${esc(t.mode_name || t.mode_slug)}</span>
             <span class="badge ${statusClass}">${esc(t.status)}</span>
           </div>
-          <div style="font-weight:900; font-size:1.1rem; color:var(--green);">₹${t.entry_fee} Entry</div>
+          <div style="font-weight:900; font-size:0.95rem; color:var(--green); text-align:right;">
+            ₹${totalFee} Total<br/>
+            <small style="font-size:0.68rem; color:var(--text-muted); font-weight:600;">(${feeLabel})</small>
+          </div>
         </div>
         <div>
           <div class="t-title">${esc(t.title)}</div>
@@ -283,7 +289,7 @@ function renderTournaments() {
           <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
         </div>
         <button class="btn btn-primary" onclick="openTournament(${t.id})">
-          View ${t.max_slots} Slots & Join (₹${t.entry_fee})
+          View ${t.max_slots} Slots & Join (₹${totalFee})
         </button>
       </div>`;
     })
@@ -345,7 +351,9 @@ function renderModal() {
   document.getElementById('m-p2').textContent = `₹${t.prize_2nd}`;
   document.getElementById('m-p3').textContent = `₹${t.prize_3rd}`;
   document.getElementById('m-admin-share').textContent = `₹${t.admin_share}`;
-  document.getElementById('m-entry-fee').textContent = `₹${t.entry_fee}`;
+  const platFee = Number(t.platform_fee || 0);
+  const totalFee = Number(t.entry_fee || 0) + platFee;
+  document.getElementById('m-entry-fee').textContent = platFee > 0 ? `₹${t.entry_fee} + ₹${platFee} Platform Fee = ₹${totalFee}` : `₹${totalFee}`;
   document.getElementById('m-slot-count').textContent = `${regs.length}/${t.max_slots}`;
   document.getElementById('m-rules').textContent = t.rules || state.settings.default_rules || '';
 
@@ -353,12 +361,33 @@ function renderModal() {
   document.getElementById('m-wallet-bal').textContent = `₹${bal}`;
   const lowBox = document.getElementById('low-balance-box');
   const submitBtn = document.getElementById('reg-submit-btn');
-  if (bal < t.entry_fee) {
-    lowBox.style.display = 'block';
-    submitBtn.textContent = `Insufficient Balance — Add Money First`;
-  } else {
+  const regForm = document.getElementById('register-form');
+  const myReg = regs.find((r) => r.is_mine);
+
+  if (myReg) {
     lowBox.style.display = 'none';
-    submitBtn.textContent = `Pay ₹${t.entry_fee} from Wallet & Enroll Now`;
+    regForm.style.display = 'none';
+    document.getElementById('reg-msg').innerHTML = '';
+    if (!document.getElementById('already-enrolled-banner')) {
+      const b = document.createElement('div');
+      b.id = 'already-enrolled-banner';
+      b.className = 'alert alert-success';
+      regForm.parentNode.insertBefore(b, regForm);
+    }
+    const banner = document.getElementById('already-enrolled-banner');
+    banner.style.display = 'block';
+    banner.innerHTML = `✅ <strong>Aap pehle se is match me Slot #${myReg.slot_number} par enrolled hain!</strong><br/><small>Ek user ek match me sirf ek hi baar enroll kar sakta hai.</small>`;
+  } else {
+    const banner = document.getElementById('already-enrolled-banner');
+    if (banner) banner.style.display = 'none';
+    regForm.style.display = 'block';
+    if (bal < totalFee) {
+      lowBox.style.display = 'block';
+      submitBtn.textContent = `Insufficient Balance (Need ₹${totalFee}) — Add Money First`;
+    } else {
+      lowBox.style.display = 'none';
+      submitBtn.textContent = `Pay ₹${totalFee} from Wallet & Enroll Now`;
+    }
   }
   if (state.user && !document.getElementById('reg-name').value) {
     document.getElementById('reg-name').value = state.user.full_name || '';
@@ -403,8 +432,9 @@ function selectSlot(slotNum) {
 document.getElementById('register-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const t = state.currentTournament;
+  const totalFee = Number(t.entry_fee || 0) + Number(t.platform_fee || 0);
   const bal = Number(state.user?.wallet_balance || 0);
-  if (bal < t.entry_fee) {
+  if (bal < totalFee) {
     closeModal();
     openDepositModal();
     return;
