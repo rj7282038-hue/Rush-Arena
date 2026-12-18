@@ -23,7 +23,8 @@ const esc = (str) =>
 
 async function loadBootstrap() {
   try {
-    const res = await fetch(apiUrl('/api/bootstrap'));
+    const headers = state.userToken ? { 'X-User-Token': state.userToken } : {};
+    const res = await fetch(apiUrl('/api/bootstrap'), { headers });
     const data = await res.json();
     state.settings = data.settings || {};
     state.modes = data.modes || [];
@@ -37,10 +38,24 @@ async function loadBootstrap() {
   }
 }
 
+function updateAuthGate() {
+  const gate = document.getElementById('auth-gate');
+  const shell = document.getElementById('app-shell');
+  if (state.user) {
+    gate.style.display = 'none';
+    shell.style.display = 'block';
+  } else {
+    gate.style.display = 'flex';
+    shell.style.display = 'none';
+  }
+}
+
 async function loadCurrentUser() {
   if (!state.userToken) {
     state.user = null;
+    updateAuthGate();
     renderNavUser();
+    renderEnrolledMatches();
     return;
   }
   try {
@@ -51,7 +66,9 @@ async function loadCurrentUser() {
       state.userToken = '';
       localStorage.removeItem('rush_arena_user_token');
       state.user = null;
+      updateAuthGate();
       renderNavUser();
+      renderEnrolledMatches();
       return;
     }
     const data = await res.json();
@@ -59,9 +76,11 @@ async function loadCurrentUser() {
     state.userDeposits = data.deposits || [];
     state.userWithdrawals = data.withdrawals || [];
     state.userRegistrations = data.registrations || [];
+    updateAuthGate();
     renderNavUser();
     renderEnrolledMatches();
   } catch {
+    updateAuthGate();
     renderNavUser();
     renderEnrolledMatches();
   }
@@ -99,6 +118,10 @@ function applySettings() {
   document.title = `${s.site_name || 'Rush Arena'} — Free Fire Tournaments`;
   document.getElementById('site-name').textContent = s.site_name || 'RUSH ARENA';
   document.getElementById('site-tagline').textContent = s.site_tagline || '';
+  const gateName = document.getElementById('gate-site-name');
+  const gateTag = document.getElementById('gate-site-tagline');
+  if (gateName) gateName.textContent = s.site_name || 'RUSH ARENA';
+  if (gateTag) gateTag.textContent = s.site_tagline || 'Free Fire Tournaments • 18+ Only';
   document.getElementById('announcement-bar').textContent = s.announcement_text || '';
   document.getElementById('hero-title').textContent = s.hero_title || 'PLAY FOR ₹1. WIN REAL PRIZES.';
   document.getElementById('hero-subtitle').textContent = s.hero_subtitle || '';
@@ -273,7 +296,8 @@ async function openTournament(id) {
   document.getElementById('reg-msg').innerHTML = '';
   document.getElementById('room-result').innerHTML = '';
 
-  const res = await fetch(apiUrl(`/api/tournaments/${id}`));
+  const headers = state.userToken ? { 'X-User-Token': state.userToken } : {};
+  const res = await fetch(apiUrl(`/api/tournaments/${id}`), { headers });
   const data = await res.json();
   if (!res.ok) {
     alert(data.error || 'Error loading tournament');
@@ -324,30 +348,20 @@ function renderModal() {
   document.getElementById('m-entry-fee').textContent = `₹${t.entry_fee}`;
   document.getElementById('m-slot-count').textContent = `${regs.length}/${t.max_slots}`;
   document.getElementById('m-rules').textContent = t.rules || state.settings.default_rules || '';
-  document.getElementById('m-pay-instructions').textContent = state.settings.payment_instructions || '';
 
-  // Wallet option in registration form
-  const optWallet = document.getElementById('opt-wallet-pay');
-  if (state.user) {
-    optWallet.disabled = false;
-    optWallet.textContent = `Wallet Balance (Available: ₹${state.user.wallet_balance})`;
-    if (!document.getElementById('reg-name').value) {
-      document.getElementById('reg-name').value = state.user.full_name || '';
-    }
+  const bal = Number(state.user?.wallet_balance || 0);
+  document.getElementById('m-wallet-bal').textContent = `₹${bal}`;
+  const lowBox = document.getElementById('low-balance-box');
+  const submitBtn = document.getElementById('reg-submit-btn');
+  if (bal < t.entry_fee) {
+    lowBox.style.display = 'block';
+    submitBtn.textContent = `Insufficient Balance — Add Money First`;
   } else {
-    optWallet.disabled = true;
-    optWallet.textContent = 'Wallet Balance (Login required)';
+    lowBox.style.display = 'none';
+    submitBtn.textContent = `Pay ₹${t.entry_fee} from Wallet & Enroll Now`;
   }
-  toggleUtrField();
-
-  const upiId = t.effective_upi_id || 'rusharena@upi';
-  document.getElementById('m-upi-id').textContent = upiId;
-  const qrImg = document.getElementById('m-qr-img');
-  if (t.effective_qr_url) {
-    qrImg.src = t.effective_qr_url;
-  } else {
-    const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(state.settings.site_name || 'Rush Arena')}&am=${t.entry_fee}&cu=INR`;
-    qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(upiUri)}`;
+  if (state.user && !document.getElementById('reg-name').value) {
+    document.getElementById('reg-name').value = state.user.full_name || '';
   }
 
   const slotsGrid = document.getElementById('slots-grid');
@@ -358,26 +372,18 @@ function renderModal() {
   for (let s = 1; s <= t.max_slots; s++) {
     const r = regBySlot.get(s);
     if (r) {
-      const rankIcon = r.winner_rank === 1 ? '🥇 ' : r.winner_rank === 2 ? '🥈 ' : r.winner_rank === 3 ? '🥉 ' : '';
-      const statusColor = r.payment_status === 'verified' ? 'var(--green)' : 'var(--amber)';
       slotHtml.push(`
-        <div class="slot-item booked">
-          <div class="slot-num">
-            <span>#${s}</span>
-            <span style="color:${statusColor}; font-size:0.68rem;">${r.payment_status.toUpperCase()}</span>
-          </div>
-          <div class="slot-player">${rankIcon}${esc(r.in_game_name)}</div>
-          <div class="slot-uid">UID: ${esc(r.game_uid)}</div>
+        <div class="slot-box slot-yellow" title="${r.is_mine ? 'Your Enrolled Slot' : 'Enrolled'}">
+          <span>#${s}</span>
+          ${r.is_mine ? '<span style="font-size:0.6rem;">YOU</span>' : ''}
         </div>
       `);
     } else {
       if (state.selectedSlot === null) state.selectedSlot = s;
       const isSel = state.selectedSlot === s;
       slotHtml.push(`
-        <div class="slot-item available ${isSel ? 'selected' : ''}" onclick="selectSlot(${s})">
-          <div class="slot-num"><span>#${s}</span><span style="color:var(--green); font-size:0.68rem;">OPEN</span></div>
-          <div class="slot-player" style="color:var(--text-muted); font-weight:500;">Tap to Book</div>
-          <div class="slot-uid">₹${t.entry_fee} Entry</div>
+        <div class="slot-box slot-green ${isSel ? 'slot-selected' : ''}" onclick="selectSlot(${s})" title="Click to select Slot #${s}">
+          <span>#${s}</span>
         </div>
       `);
       optionsHtml.push(`<option value="${s}" ${isSel ? 'selected' : ''}>Slot #${s} (Available)</option>`);
@@ -394,26 +400,26 @@ function selectSlot(slotNum) {
   renderModal();
 }
 
-function copyUpi() {
-  const upi = document.getElementById('m-upi-id').textContent;
-  navigator.clipboard.writeText(upi);
-  alert('UPI ID copied: ' + upi);
-}
-
 document.getElementById('register-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const t = state.currentTournament;
+  const bal = Number(state.user?.wallet_balance || 0);
+  if (bal < t.entry_fee) {
+    closeModal();
+    openDepositModal();
+    return;
+  }
+
   const msgEl = document.getElementById('reg-msg');
-  msgEl.innerHTML = '<div class="alert alert-info">Booking slot...</div>';
+  msgEl.innerHTML = '<div class="alert alert-info">Enrolling from Wallet...</div>';
 
   const payload = {
-    payment_method: document.getElementById('reg-pay-method').value,
+    payment_method: 'wallet',
     slot_number: Number(document.getElementById('reg-slot').value),
     player_name: document.getElementById('reg-name').value.trim(),
     game_uid: document.getElementById('reg-uid').value.trim(),
     in_game_name: document.getElementById('reg-ign').value.trim(),
-    phone: document.getElementById('reg-phone').value.trim(),
-    utr_number: document.getElementById('reg-utr').value.trim()
+    phone: document.getElementById('reg-phone').value.trim()
   };
 
   const headers = { 'Content-Type': 'application/json' };
@@ -447,9 +453,11 @@ async function checkRoomAccess() {
     return;
   }
 
+  const headers = { 'Content-Type': 'application/json' };
+  if (state.userToken) headers['X-User-Token'] = state.userToken;
   const res = await fetch(apiUrl(`/api/tournaments/${t.id}/room-access`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ game_uid: uid })
   });
   const data = await res.json();
@@ -470,11 +478,11 @@ async function checkRoomAccess() {
 // ==================== AUTH, PROFILE & ADD MONEY ====================
 
 function openAuthModal(tab = 'login') {
-  document.getElementById('auth-modal').classList.add('open');
+  updateAuthGate();
   switchAuthTab(tab);
 }
 function closeAuthModal() {
-  document.getElementById('auth-modal').classList.remove('open');
+  updateAuthGate();
 }
 function switchAuthTab(tab) {
   document.getElementById('tab-btn-login').classList.toggle('active', tab === 'login');
@@ -542,7 +550,7 @@ document.getElementById('user-login-form').addEventListener('submit', async (e) 
   state.userToken = data.token;
   localStorage.setItem('rush_arena_user_token', data.token);
   await loadCurrentUser();
-  closeAuthModal();
+  await loadBootstrap();
 });
 
 document.getElementById('user-register-form').addEventListener('submit', async (e) => {
@@ -574,7 +582,7 @@ document.getElementById('user-register-form').addEventListener('submit', async (
   state.userToken = data.token;
   localStorage.setItem('rush_arena_user_token', data.token);
   await loadCurrentUser();
-  closeAuthModal();
+  await loadBootstrap();
 });
 
 // Add Money / Deposit Modal
@@ -743,6 +751,7 @@ async function userLogout() {
   state.userRegistrations = [];
   localStorage.removeItem('rush_arena_user_token');
   closeProfileModal();
+  updateAuthGate();
   renderNavUser();
   renderEnrolledMatches();
 }
@@ -779,7 +788,8 @@ function closeGlobalChat() {
 }
 
 async function loadGlobalChat() {
-  const res = await fetch(apiUrl('/api/chat/global'));
+  const headers = state.userToken ? { 'X-User-Token': state.userToken } : {};
+  const res = await fetch(apiUrl('/api/chat/global'), { headers });
   const data = await res.json();
   renderChatMessages('global-chat-box', data.messages || []);
 }
@@ -887,5 +897,4 @@ document.getElementById('withdraw-form').addEventListener('submit', async (e) =>
   document.getElementById('wd-avail-bal').textContent = `₹${state.user?.wallet_balance || 0}`;
 });
 
-loadBootstrap();
-loadCurrentUser();
+loadCurrentUser().then(() => loadBootstrap());

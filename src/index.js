@@ -317,6 +317,8 @@ export default {
       // ==================== GLOBAL & TOURNAMENT CHAT ====================
 
       if (method === 'GET' && path === '/api/chat/global') {
+        const user = await getAuthUser(request, db);
+        if (!user) return json({ error: 'Login required' }, 401);
         const { results } = await db
           .prepare('SELECT id, user_id, sender_name, sender_avatar, message, created_at FROM chat_messages WHERE tournament_id IS NULL ORDER BY id DESC LIMIT 50')
           .all();
@@ -343,6 +345,19 @@ export default {
 
       if (method === 'GET' && path === '/api/bootstrap') {
         const settings = await getSettingsMap(db, false);
+        const user = await getAuthUser(request, db);
+        if (!user) {
+          return json({
+            requires_auth: true,
+            settings: {
+              site_name: settings.site_name || 'RUSH ARENA',
+              site_tagline: settings.site_tagline || '',
+              theme_accent: settings.theme_accent || '#ff4655'
+            },
+            modes: [],
+            tournaments: []
+          });
+        }
         const { results: modes } = await db
           .prepare('SELECT id, slug, name, description, badge, default_slots, is_active, sort_order FROM game_modes WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')
           .all();
@@ -375,6 +390,8 @@ export default {
 
       let match;
       if (method === 'GET' && (match = path.match(/^\/api\/tournaments\/(\d+)$/))) {
+        const user = await getAuthUser(request, db);
+        if (!user) return json({ error: 'Login required' }, 401);
         const id = Number(match[1]);
         const settings = await getSettingsMap(db, false);
 
@@ -415,10 +432,22 @@ export default {
           effective_upi_id: tournament.custom_upi_id || settings.upi_id || ''
         };
 
-        return json({ tournament: safeTournament, registrations: registrations || [] });
+        const safeRegistrations = (registrations || []).map((r) => ({
+          slot_number: r.slot_number,
+          is_mine: r.user_id === user.id,
+          in_game_name: r.user_id === user.id ? r.in_game_name : '',
+          game_uid: r.user_id === user.id ? r.game_uid : '',
+          payment_status: r.payment_status,
+          winner_rank: r.winner_rank,
+          prize_won: r.prize_won
+        }));
+
+        return json({ tournament: safeTournament, registrations: safeRegistrations });
       }
 
       if (method === 'POST' && (match = path.match(/^\/api\/tournaments\/(\d+)\/room-access$/))) {
+        const user = await getAuthUser(request, db);
+        if (!user) return json({ error: 'Login required' }, 401);
         const id = Number(match[1]);
         const body = await readBody(request);
         const gameUid = String(body.game_uid || '').trim();
@@ -434,22 +463,17 @@ export default {
         if (tournament.room_visible === 0) {
           return json({ unlocked: false, message: 'Room ID & Password abhi Admin ne release nahi kiya hai. Match se 15 min pehle check karein!' });
         }
-        if (tournament.room_visible === 2) {
-          return json({
-            unlocked: true,
-            room_id: tournament.room_id,
-            room_password: tournament.room_password,
-            match_time: tournament.match_time
-          });
-        }
 
         const reg = await db
-          .prepare("SELECT id, slot_number, in_game_name, payment_status FROM registrations WHERE tournament_id = ?1 AND game_uid = ?2 AND payment_status != 'rejected'")
+          .prepare("SELECT id, user_id, slot_number, in_game_name, payment_status FROM registrations WHERE tournament_id = ?1 AND game_uid = ?2 AND payment_status != 'rejected'")
           .bind(id, gameUid)
           .first();
 
         if (!reg) {
           return json({ unlocked: false, message: 'Is UID se is tournament me koi registration nahi mili.' }, 403);
+        }
+        if (reg.user_id !== user.id) {
+          return json({ unlocked: false, message: 'This is not your UID! Sirf apna khud ka enrolled UID daalein.' }, 403);
         }
         if (reg.payment_status !== 'verified') {
           return json({ unlocked: false, message: 'Aapka payment abhi Pending hai. Admin verify karne ke baad Room ID unlock hogi.' }, 403);
@@ -469,13 +493,14 @@ export default {
         const id = Number(match[1]);
         const body = await readBody(request);
         const authUser = await getAuthUser(request, db);
+        if (!authUser) return json({ error: 'Slot book karne ke liye pehle Login karein.' }, 401);
 
         const playerName = String(body.player_name || authUser?.full_name || '').trim();
         const gameUid = String(body.game_uid || '').trim();
         const inGameName = String(body.in_game_name || '').trim();
         const phone = String(body.phone || '').trim();
-        const paymentMethod = body.payment_method === 'wallet' ? 'wallet' : 'qr';
-        const utrNumber = paymentMethod === 'wallet' ? 'WALLET_PAY' : String(body.utr_number || '').trim();
+        const paymentMethod = 'wallet';
+        const utrNumber = 'WALLET_PAY';
         let slotNumber = body.slot_number ? Number(body.slot_number) : null;
 
         if (!playerName || !gameUid || !inGameName) {

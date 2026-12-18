@@ -7,6 +7,73 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <!-- Full-Screen Login / Register Gate (Shown First Before Any Data) -->
+  <div id="auth-gate" style="min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px 16px;">
+    <div class="modal-box" style="max-width:460px; width:100%;">
+      <div style="text-align:center; margin-bottom:18px;">
+        <div class="brand-logo" style="margin:0 auto 10px; width:50px; height:50px; font-size:1.3rem;">RA</div>
+        <h2 id="gate-site-name">RUSH ARENA</h2>
+        <p id="gate-site-tagline" style="color:var(--text-muted); font-size:0.84rem; margin-top:4px;">Free Fire Tournaments • 18+ Only</p>
+        <span class="hero-badge" style="margin-top:10px; margin-bottom:0;">🔐 Login ya Register karein aage badhne ke liye</span>
+      </div>
+
+      <div class="auth-tabs">
+        <button id="tab-btn-login" class="auth-tab active" onclick="switchAuthTab('login')">Login</button>
+        <button id="tab-btn-register" class="auth-tab" onclick="switchAuthTab('register')">Register (18+)</button>
+      </div>
+
+      <form id="user-login-form">
+        <div class="form-group">
+          <label>Gmail ya User ID *</label>
+          <input id="ul-identifier" class="form-control" placeholder="yourname@gmail.com or user_id" required />
+        </div>
+        <div class="form-group">
+          <label>Password *</label>
+          <input id="ul-password" type="password" class="form-control" placeholder="Enter password" required />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Login Now</button>
+        <div id="ul-msg"></div>
+      </form>
+
+      <form id="user-register-form" style="display:none;">
+        <div class="form-group">
+          <label>Full Name *</label>
+          <input id="ur-name" class="form-control" placeholder="e.g. Aman Verma" required />
+        </div>
+        <div class="form-group">
+          <label>Gmail / Email ID *</label>
+          <input id="ur-email" type="email" class="form-control" placeholder="e.g. aman@gmail.com" required />
+        </div>
+        <div class="form-group">
+          <label>Choose Your User ID *</label>
+          <input id="ur-username" class="form-control" placeholder="e.g. aman_ff01" required />
+        </div>
+        <div class="form-group">
+          <label>Your Age (18+ Required) *</label>
+          <input id="ur-age" type="number" min="18" max="99" class="form-control" placeholder="Must be 18 or above" required />
+        </div>
+        <div class="form-group">
+          <label>Create Password *</label>
+          <input id="ur-password" type="password" class="form-control" placeholder="Min 4 characters" required />
+        </div>
+        <div class="form-group">
+          <label>Profile Photo (Optional)</label>
+          <input id="ur-photo-file" type="file" accept="image/*" class="form-control" onchange="compressAvatar(event, 'ur-avatar-data', 'ur-avatar-preview')" />
+          <input type="hidden" id="ur-avatar-data" />
+          <img id="ur-avatar-preview" style="width:54px; height:54px; border-radius:50%; object-fit:cover; margin-top:6px; display:none;" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Verify 18+ & Create Account</button>
+        <div id="ur-msg"></div>
+      </form>
+
+      <div style="text-align:center; margin-top:14px; font-size:0.8rem;">
+        <a href="/admin.html" style="color:var(--text-muted); text-decoration:underline;">Admin? Open Admin Panel →</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Website Shell (Visible Only After User Logs In) -->
+  <div id="app-shell" style="display:none;">
   <div id="announcement-bar" class="announcement-bar">Loading...</div>
 
   <nav class="navbar">
@@ -71,6 +138,7 @@
       <div id="footer-text"></div>
     </div>
   </footer>
+  </div><!-- /#app-shell -->
 
   <!-- Tournament Detail, 48-Slot List, QR/Wallet Payment & Room ID Modal -->
   <div id="t-modal" class="modal-backdrop">
@@ -98,9 +166,9 @@
           </div>
 
           <div class="panel-box">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-              <h4>👥 Player Slot List (<span id="m-slot-count">0/48</span>)</h4>
-              <small style="color: var(--text-muted);">Khali slot par click karke select karein</small>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:6px;">
+              <h4>👥 Choose Your Slot (<span id="m-slot-count">0/48</span>)</h4>
+              <small style="color: var(--text-muted);">🟢 Green = Available &nbsp;|&nbsp; 🟡 Yellow = Enrolled</small>
             </div>
             <div id="slots-grid" class="slots-grid"></div>
           </div>
@@ -128,27 +196,23 @@
 
         <div>
           <div class="panel-box">
-            <h4 style="margin-bottom: 10px;">💳 Step 1: Pay Entry Fee (<span id="m-entry-fee">₹1</span>)</h4>
-            <div class="qr-wrap">
-              <img id="m-qr-img" src="" alt="Payment QR Code" />
-              <div style="font-size:0.85rem; font-weight:700;">UPI ID: <span id="m-upi-id">rusharena@upi</span></div>
-              <button type="button" class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="copyUpi()">Copy UPI ID</button>
+            <h4 style="margin-bottom: 10px;">🎮 Enroll in Match (Entry: <span id="m-entry-fee" style="color:var(--green);">₹1</span>)</h4>
+            <div style="background:var(--bg); padding:10px 12px; border-radius:9px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-size:0.84rem; color:var(--text-muted);">Your Wallet Balance:</span>
+              <strong id="m-wallet-bal" style="color:var(--green); font-size:1.05rem;">₹0</strong>
             </div>
-            <div id="m-pay-instructions" class="rules-text" style="font-size:0.8rem;"></div>
-          </div>
 
-          <div class="panel-box">
-            <h4 style="margin-bottom: 10px;">🎮 Step 2: Register & Book Slot</h4>
+            <div id="low-balance-box" class="alert alert-error" style="display:none; margin-bottom:12px;">
+              <strong>⚠️ Please add more balance to enroll in this game!</strong>
+              <p style="font-size:0.8rem; margin:4px 0 10px;">Aapke wallet me is match ki entry fee se kam paise hain.</p>
+              <button type="button" class="btn btn-success btn-sm" style="width:100%; font-weight:800;" onclick="closeModal(); openDepositModal();">
+                💰 Add Money Now (Redirect to Add Money)
+              </button>
+            </div>
+
             <form id="register-form">
               <div class="form-group">
-                <label>Payment Method</label>
-                <select id="reg-pay-method" class="form-control" onchange="toggleUtrField()">
-                  <option value="qr">UPI QR Code + UTR</option>
-                  <option value="wallet" id="opt-wallet-pay" disabled>Wallet Balance (Login required)</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label>Slot Number</label>
+                <label>Selected Slot Number</label>
                 <select id="reg-slot" class="form-control"></select>
               </div>
               <div class="form-group">
@@ -167,11 +231,7 @@
                 <label>WhatsApp / Phone Number</label>
                 <input id="reg-phone" class="form-control" placeholder="e.g. 9876543210" />
               </div>
-              <div class="form-group" id="utr-group">
-                <label>UPI Transaction ID / UTR Number *</label>
-                <input id="reg-utr" class="form-control" placeholder="12-digit UTR after payment" required />
-              </div>
-              <button type="submit" class="btn btn-primary" style="width:100%;">Confirm Payment & Book Slot</button>
+              <button type="submit" id="reg-submit-btn" class="btn btn-primary" style="width:100%;">Pay from Wallet & Enroll Now</button>
               <div id="reg-msg"></div>
             </form>
           </div>
@@ -189,64 +249,6 @@
           </div>
         </div>
       </div>
-    </div>
-  </div>
-
-  <!-- User Login / Register Modal -->
-  <div id="auth-modal" class="modal-backdrop">
-    <div class="modal-box" style="max-width:460px;">
-      <div class="modal-header">
-        <h3>👤 Player Account</h3>
-        <button class="btn btn-secondary btn-sm" onclick="closeAuthModal()">✕</button>
-      </div>
-      <div class="auth-tabs">
-        <button id="tab-btn-login" class="auth-tab active" onclick="switchAuthTab('login')">Login</button>
-        <button id="tab-btn-register" class="auth-tab" onclick="switchAuthTab('register')">Register (18+)</button>
-      </div>
-
-      <form id="user-login-form">
-        <div class="form-group">
-          <label>Gmail ya User ID *</label>
-          <input id="ul-identifier" class="form-control" placeholder="yourname@gmail.com or user_id" required />
-        </div>
-        <div class="form-group">
-          <label>Password *</label>
-          <input id="ul-password" type="password" class="form-control" placeholder="Enter password" required />
-        </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;">Login Now</button>
-        <div id="ul-msg"></div>
-      </form>
-
-      <form id="user-register-form" style="display:none;">
-        <div class="form-group">
-          <label>Full Name *</label>
-          <input id="ur-name" class="form-control" placeholder="e.g. Aman Verma" required />
-        </div>
-        <div class="form-group">
-          <label>Gmail / Email ID *</label>
-          <input id="ur-email" type="email" class="form-control" placeholder="e.g. aman@gmail.com" required />
-        </div>
-        <div class="form-group">
-          <label>Choose Your User ID *</label>
-          <input id="ur-username" class="form-control" placeholder="e.g. aman_ff01" required />
-        </div>
-        <div class="form-group">
-          <label>Your Age (18+ Required) *</label>
-          <input id="ur-age" type="number" min="18" max="99" class="form-control" placeholder="Must be 18 or above" required />
-        </div>
-        <div class="form-group">
-          <label>Create Password *</label>
-          <input id="ur-password" type="password" class="form-control" placeholder="Min 4 characters" required />
-        </div>
-        <div class="form-group">
-          <label>Profile Photo (Optional)</label>
-          <input id="ur-photo-file" type="file" accept="image/*" class="form-control" onchange="compressAvatar(event, 'ur-avatar-data', 'ur-avatar-preview')" />
-          <input type="hidden" id="ur-avatar-data" />
-          <img id="ur-avatar-preview" style="width:54px; height:54px; border-radius:50%; object-fit:cover; margin-top:6px; display:none;" />
-        </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;">Verify 18+ & Create Account</button>
-        <div id="ur-msg"></div>
-      </form>
     </div>
   </div>
 

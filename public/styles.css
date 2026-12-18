@@ -669,3 +669,53 @@ html { scroll-behavior: smooth; }
   color: #93c5fd;
   font-size: 0.76rem;
 }
+
+/* Compact Green / Yellow Privacy Slot Boxes */
+.slots-grid {
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)) !important;
+  gap: 8px;
+}
+
+.slot-box {
+  height: 46px;
+  border-radius: 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.85rem;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.slot-box.slot-green {
+  background: rgba(16, 185, 129, 0.22);
+  border: 1.5px solid #10b981;
+  color: #6ee7b7;
+}
+.slot-box.slot-green:hover {
+  transform: scale(1.06);
+  background: rgba(16, 185, 129, 0.35);
+}
+
+.slot-box.slot-selected {
+  background: #10b981 !important;
+  border: 2px solid #ffffff !important;
+  color: #052e16 !important;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.6);
+}
+
+.slot-box.slot-yellow {
+  background: rgba(245, 158, 11, 0.25);
+  border: 1.5px solid #f59e0b;
+  color: #fcd34d;
+  cursor: not-allowed;
+}
+
+/* Smooth 60fps Mobile Touch Scrolling */
+body, .modal-backdrop, .slots-grid, .chat-box {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
