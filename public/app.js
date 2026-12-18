@@ -221,10 +221,19 @@ function getCountdownText(ts) {
   return hrs > 0 ? `⏳ Starts in ${hrs}h ${mins}m ${secs}s` : `⏳ Starts in ${mins}m ${secs}s`;
 }
 
+let autoStartedRefreshPending = false;
 setInterval(() => {
   document.querySelectorAll('.match-countdown[data-ts]').forEach((el) => {
     const ts = Number(el.getAttribute('data-ts'));
-    if (ts) el.textContent = getCountdownText(ts);
+    if (ts) {
+      el.textContent = getCountdownText(ts);
+      if (Date.now() >= ts && !autoStartedRefreshPending) {
+        autoStartedRefreshPending = true;
+        loadBootstrap().finally(() => {
+          setTimeout(() => { autoStartedRefreshPending = false; }, 5000);
+        });
+      }
+    }
   });
 }, 1000);
 
@@ -254,6 +263,16 @@ function renderTournaments() {
       const platFee = Number(t.platform_fee || 0);
       const totalFee = Number(t.entry_fee || 0) + platFee;
       const feeLabel = platFee > 0 ? `₹${t.entry_fee} + ₹${platFee} Fee` : `₹${t.entry_fee} Entry`;
+      const winnersHtml = (t.status === 'completed' && t.winners && t.winners.length)
+        ? `<div style="background:var(--bg); border:1px solid rgba(251,191,36,0.35); border-radius:9px; padding:8px 10px; font-size:0.78rem;">
+            <strong style="color:var(--gold); display:block; margin-bottom:4px;">🏆 Winners List:</strong>
+            ${t.winners.map((w) => {
+              const medal = w.winner_rank === 1 ? '🥇 1st' : w.winner_rank === 2 ? '🥈 2nd' : '🥉 3rd';
+              return `<div style="display:flex; justify-content:space-between;"><span>${medal}: <strong>${esc(w.in_game_name || w.player_name)}</strong></span><span style="color:var(--green);">₹${w.prize_won}</span></div>`;
+            }).join('')}
+          </div>`
+        : '';
+
       return `
       <div class="t-card">
         <div class="t-card-top">
@@ -281,6 +300,7 @@ function renderTournaments() {
           <div class="prize-box"><span>🥉 3rd</span><strong>₹${t.prize_3rd}</strong></div>
         </div>
         <div style="font-size:0.78rem; color:var(--text-muted); text-align:center;">Total Prize Pool: <strong style="color:var(--gold);">₹${totalPool}</strong></div>
+        ${winnersHtml}
         <div class="progress-wrap">
           <div class="progress-labels">
             <span>Slots Filled</span>
@@ -288,9 +308,14 @@ function renderTournaments() {
           </div>
           <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
         </div>
-        <button class="btn btn-primary" onclick="openTournament(${t.id})">
-          View ${t.max_slots} Slots & Join (₹${totalFee})
-        </button>
+        ${t.status === 'completed'
+          ? `<div style="display:flex; gap:8px;">
+               <button class="btn btn-secondary" style="flex:1;" onclick="openTournament(${t.id})">🏆 View Winners</button>
+               <button class="btn btn-primary" style="flex:1;" onclick="joinNewMatch()">🎮 Join New Match</button>
+             </div>`
+          : `<button class="btn btn-primary" onclick="openTournament(${t.id})">
+               View ${t.max_slots} Slots & Join (₹${totalFee})
+             </button>`}
       </div>`;
     })
     .join('');
@@ -313,8 +338,16 @@ async function openTournament(id) {
 
   state.currentTournament = data.tournament;
   state.currentRegistrations = data.registrations || [];
+  state.currentWinners = data.winners || [];
   state.selectedSlot = null;
   renderModal();
+}
+
+function joinNewMatch() {
+  closeModal();
+  const upcomingBtn = document.querySelector('#status-tabs .status-tab');
+  setStatusFilter('upcoming', upcomingBtn);
+  document.getElementById('tournaments-section').scrollIntoView({ behavior: 'smooth' });
 }
 
 function closeModal() {
@@ -364,7 +397,32 @@ function renderModal() {
   const regForm = document.getElementById('register-form');
   const myReg = regs.find((r) => r.is_mine);
 
-  if (myReg) {
+  if (t.status === 'completed') {
+    lowBox.style.display = 'none';
+    regForm.style.display = 'none';
+    if (!document.getElementById('already-enrolled-banner')) {
+      const b = document.createElement('div');
+      b.id = 'already-enrolled-banner';
+      regForm.parentNode.insertBefore(b, regForm);
+    }
+    const banner = document.getElementById('already-enrolled-banner');
+    banner.className = 'panel-box';
+    banner.style.display = 'block';
+    const wList = (state.currentWinners || []).length
+      ? state.currentWinners.map((w) => {
+          const medal = w.winner_rank === 1 ? '🥇 1st Winner' : w.winner_rank === 2 ? '🥈 2nd Winner' : '🥉 3rd Winner';
+          return `<div style="display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--border);">
+            <span>${medal}: <strong>${esc(w.in_game_name || w.player_name)}</strong> <small style="color:var(--text-muted);">(Slot #${w.slot_number})</small></span>
+            <strong style="color:var(--green);">₹${w.prize_won}</strong>
+          </div>`;
+        }).join('')
+      : '<p style="color:var(--text-muted); font-size:0.84rem;">Winners abhi announce nahi hue hain.</p>';
+    banner.innerHTML = `
+      <h4 style="color:var(--gold); margin-bottom:8px;">🏆 Match Ended — Winners List</h4>
+      ${wList}
+      <button type="button" class="btn btn-primary" style="width:100%; margin-top:12px;" onclick="joinNewMatch()">🎮 Join in New Match</button>
+    `;
+  } else if (myReg) {
     lowBox.style.display = 'none';
     regForm.style.display = 'none';
     document.getElementById('reg-msg').innerHTML = '';
@@ -375,6 +433,7 @@ function renderModal() {
       regForm.parentNode.insertBefore(b, regForm);
     }
     const banner = document.getElementById('already-enrolled-banner');
+    banner.className = 'alert alert-success';
     banner.style.display = 'block';
     banner.innerHTML = `✅ <strong>Aap pehle se is match me Slot #${myReg.slot_number} par enrolled hain!</strong><br/><small>Ek user ek match me sirf ek hi baar enroll kar sakta hai.</small>`;
   } else {
