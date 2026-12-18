@@ -3,6 +3,6 @@
 window.API_BASE_URL =
   window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
     ? ''
-    : 'https://rush-arena.YOUR-SUBDOMAIN.workers.dev';
+    : 'https://rusharena.videoportal2027.workers.dev';
 
 window.apiUrl = (path) => `${(window.API_BASE_URL || '').replace(/\/$/, '')}${path}`;
