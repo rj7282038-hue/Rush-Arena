@@ -345,8 +345,9 @@ async function deleteMode(id) {
 // Settings & QR Tab
 const SETTING_KEYS = [
   'site_name', 'site_tagline', 'upi_id', 'theme_accent', 'payment_qr_url',
-  'announcement_text', 'hero_title', 'hero_subtitle', 'payment_instructions',
-  'default_rules', 'whatsapp_link', 'telegram_link', 'instagram_link', 'footer_text'
+  'notification_sound_url', 'announcement_text', 'hero_title', 'hero_subtitle',
+  'payment_instructions', 'default_rules', 'whatsapp_link', 'telegram_link',
+  'instagram_link', 'footer_text'
 ];
 
 function renderSettingsForm() {
@@ -548,7 +549,55 @@ async function handleWithdrawal(id, action) {
 
 let lastAdminNotifId = Number(localStorage.getItem('rush_last_admin_notif') || 0);
 
+function handleRingtoneUpload(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (file.size > 600 * 1024) {
+    alert('Audio file 600KB se chhoti honi chahiye! Ya URL paste karein.');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    document.getElementById('sf-notification_sound_url').value = e.target.result;
+    playRingtone(e.target.result);
+  };
+  reader.readAsDataURL(file);
+}
+
+function playRingtone(customUrl) {
+  try {
+    if (customUrl && customUrl.trim()) {
+      const audio = new Audio(customUrl.trim());
+      audio.play().catch(() => playDefaultChime());
+      return;
+    }
+    playDefaultChime();
+  } catch (_) {}
+}
+
+function playDefaultChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    [784, 988, 1318].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      const t = ctx.currentTime + idx * 0.11;
+      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  } catch (_) {}
+}
+
 function showAdminNotification(title, message) {
+  playRingtone(adminData.settings?.notification_sound_url);
   try {
     if (window.AndroidBridge && typeof window.AndroidBridge.showNotification === 'function') {
       window.AndroidBridge.showNotification(title, message);
@@ -583,4 +632,4 @@ async function pollAdminNotifications() {
   } catch (_) {}
 }
 
-setInterval(pollAdminNotifications, 12000);
+setInterval(pollAdminNotifications, 3000);

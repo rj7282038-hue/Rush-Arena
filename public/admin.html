@@ -338,6 +338,23 @@
             </div>
           </div>
 
+          <div class="panel-box" style="background:var(--bg); margin-top:8px;">
+            <h4 style="margin-bottom:8px;">🔔 Notification Ringtone / Sound</h4>
+            <div class="two-col" style="align-items:center;">
+              <div class="form-group">
+                <label>Upload Custom Ringtone (MP3/WAV, max 500KB)</label>
+                <input type="file" accept="audio/*" class="form-control" onchange="handleRingtoneUpload(event)" />
+              </div>
+              <div class="form-group">
+                <label>Or Paste Audio URL / Leave empty for Default Ringtone</label>
+                <div style="display:flex; gap:6px;">
+                  <input id="sf-notification_sound_url" class="form-control" placeholder="Default built-in ringtone" />
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="playRingtone(document.getElementById('sf-notification_sound_url').value)">🔊 Test</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="form-group">
             <label>Announcement Banner Text</label>
             <input id="sf-announcement_text" class="form-control" />

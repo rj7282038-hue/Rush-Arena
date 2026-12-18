@@ -992,7 +992,40 @@ loadCurrentUser().then(() => loadBootstrap());
 
 let lastUserNotifId = Number(localStorage.getItem('rush_last_user_notif') || 0);
 
+function playRingtone(customUrl) {
+  try {
+    if (customUrl && customUrl.trim()) {
+      const audio = new Audio(customUrl.trim());
+      audio.play().catch(() => playDefaultChime());
+      return;
+    }
+    playDefaultChime();
+  } catch (_) {}
+}
+
+function playDefaultChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    [660, 880, 1100].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const t = ctx.currentTime + idx * 0.12;
+      gain.gain.setValueAtTime(0.18, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  } catch (_) {}
+}
+
 function showAppNotification(title, message) {
+  playRingtone(state.settings?.notification_sound_url);
   // 1. Trigger Native Android Status Bar Notification if inside Rush Arena APK
   try {
     if (window.AndroidBridge && typeof window.AndroidBridge.showNotification === 'function') {
@@ -1037,4 +1070,4 @@ async function pollUserNotifications() {
   } catch (_) {}
 }
 
-setInterval(pollUserNotifications, 12000);
+setInterval(pollUserNotifications, 3000);
